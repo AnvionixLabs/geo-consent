@@ -522,9 +522,22 @@ One `<script>` and the stylesheet, from a CDN (pin the version):
 <a href="#" onclick="siteConsent.open(); return false">Cookie preferences</a>
 ```
 
-(unpkg works the same: `https://unpkg.com/@anvionixlabs/geo-consent@0.1.0/dist/geo-consent.global.js`.) Put the Consent
-Mode defaults before any Google tag: copy the output of `consentDefaultsScript()` into an inline `<script>` in
-`<head>`, or render it server-side.
+(unpkg works the same: `https://unpkg.com/@anvionixlabs/geo-consent@0.1.0/dist/geo-consent.global.js`.)
+
+Put the Consent Mode defaults before any Google tag. On a page you can't render on a server, load the small defaults
+build (about 2 KB gzipped) first in `<head>`, with the same policy as `init`:
+
+```html
+<head>
+  <script src="https://cdn.jsdelivr.net/npm/@anvionixlabs/geo-consent@0.5/dist/geo-consent.defaults.js"></script>
+  <script>AnvionixGeoConsentDefaults.apply({ cookiePrefix: "xy", geoCookie: true /*, extraRegions: ["IN"] */ })</script>
+  …
+</head>
+```
+
+`geoCookie: true` also follows your server's location cookie (`xy_geo`), as `ConsentDefaults`' `geoCookie` does; leave
+it out when nothing sets that cookie on the page. With a bundler, `applyConsentDefaults(policy, { geoCookie })` does
+the same; `consentDefaultsScript()` gives it as an inline script for a server to render.
 
 With a bundler but no React, `mountConsentBanner(controller, { messages, policyHref, … })` from
 `@anvionixlabs/geo-consent/dom` draws the same banner (same classes, same `styles.css`).
@@ -536,6 +549,23 @@ Prefer to set the defaults inside GTM? The
 (with your extra regions, GPC and the unknown-region option) on the Consent Initialization trigger and applies the
 stored choice from this package's cookie. It does not yet know `policyVersion` or `geoCookie`: with either, set the
 defaults with `ConsentDefaults` / `consentDefaultsScript` instead.
+
+### Keeping a record of consents
+
+To keep your own proof of consent, pass `record` to `consentResponse`. It is called once for every accepted post,
+awaited before the answer, and a hook that fails never changes the answer or the cookie:
+
+```ts
+consentResponse(request, {
+  ...CONSENT,
+  record: (entry, request) => log.write({ ...entry, country: requestGeo(request, "vercel")?.country }),
+})
+// entry: { action: "set", choice: { analytics, ads }, gpc, policyVersion?, chosenAt, receivedAt } | { action: "clear", receivedAt }
+```
+
+The entry holds no personal data (no IP address, no user agent, no identifier); add only what your counsel asks for.
+Together with `policyVersion` and a dated copy of each banner version, it shows what each visitor was asked and
+what they chose.
 
 ## Geo (Workers and servers)
 

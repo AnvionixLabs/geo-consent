@@ -49,7 +49,7 @@ export {
   type ConsentCookieOptions,
   type CookieNames,
 } from "./storage.js"
-export { consentDefaultsScript, dataLayer, gtag, loadTagManager, type ConsentDefaultsOptions } from "./gtm.js"
+export { applyConsentDefaults, consentDefaultsScript, dataLayer, gtag, loadTagManager, type ConsentDefaultsOptions } from "./gtm.js"
 export {
   ATTRIBUTION_MAX_AGE,
   attributionCookie,

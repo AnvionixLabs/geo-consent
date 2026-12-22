@@ -3,7 +3,8 @@ import { runInNewContext } from "node:vm"
 
 import { describe, expect, test } from "vitest"
 
-import { consentDefaultsScript, type PolicyInput } from "../src/index.js"
+import { apply } from "../src/global-defaults.js"
+import { applyConsentDefaults, consentDefaultsScript, dataLayer, type PolicyInput } from "../src/index.js"
 
 type Default = Record<string, unknown>
 
@@ -89,5 +90,60 @@ describe("with geoCookie: the app's reading of the location decides too", () => 
 
   test("refuses a cookie name that could break out of the script", () => {
     expect(() => consentDefaultsScript(undefined, { geoCookie: "x=/;alert(1)//" })).toThrow("Invalid cookie name")
+  })
+})
+
+// G1: the same defaults sent at runtime (static pages, the defaults script build), never different from the inline script.
+
+const sent = () => [...dataLayer()].map((entry) => Array.from(entry as ArrayLike<unknown>)).map(([, , settings]) => settings as Default)
+
+describe("applyConsentDefaults: the same result as the inline script", () => {
+  const cookies = ["", "xy_geo=DE", "xy_geo=US", "xy_geo=CA", "xy_geo=CA-QC", "xy_geo=CA-ON", "xy_geo=IN", "xy_geo=XX", "xy_geo=de", "xy_geo=CA%2DQC", "a=1; xy_geo=GB; b=2"]
+  const policies: PolicyInput[] = [undefined, { requireConsentWhenUnknown: false }, { extraRegions: ["IN"] }, { regions: ["FR"] }]
+  for (const policy of policies) {
+    for (const gpc of [false, true]) {
+      test(`policy ${JSON.stringify(policy)}, GPC ${gpc}`, () => {
+        for (const cookie of cookies) {
+          dataLayer().length = 0
+          applyConsentDefaults(policy, { geoCookie: "xy_geo" }, { cookie, navigator: { globalPrivacyControl: gpc } })
+          expect(sent(), cookie).toEqual(withCookie(cookie, policy, gpc))
+          dataLayer().length = 0
+          applyConsentDefaults(policy, {}, { cookie, navigator: { globalPrivacyControl: gpc } })
+          expect(sent(), `${cookie} (no geoCookie)`).toEqual(run(consentDefaultsScript(policy), cookie, gpc))
+        }
+      })
+    }
+  }
+})
+
+describe("the defaults script build (AnvionixGeoConsentDefaults.apply)", () => {
+  test("geoCookie: true reads <prefix>_geo; a name reads that cookie; none follows Google's reading", () => {
+    const page = globalThis as { document?: { cookie: string } }
+    const before = page.document
+    page.document = { cookie: "xy_geo=DE; other_geo=US" }
+    try {
+      dataLayer().length = 0
+      apply({ cookiePrefix: "xy", geoCookie: true })
+      expect(sent()[0]).toMatchObject(DENIED)
+      dataLayer().length = 0
+      apply({ geoCookie: "other_geo" })
+      expect(sent()[0]).toMatchObject(GRANTED)
+      dataLayer().length = 0
+      apply({ cookiePrefix: "xy", cookies: { geo: "other_geo" }, geoCookie: true })
+      expect(sent()[0]).toMatchObject(GRANTED)
+      dataLayer().length = 0
+      apply()
+      expect(sent()[0]).toMatchObject(GRANTED)
+      expect(sent()[1]).toMatchObject({ ...DENIED, region: expect.arrayContaining(["DE"]) })
+      dataLayer().length = 0
+      apply({ cookiePrefix: "xy", geoCookie: true, extraRegions: ["US"], requireConsentWhenUnknown: false })
+      expect(sent()[1]?.region).toContain("US")
+    } finally {
+      page.document = before
+    }
+  })
+
+  test("geoCookie: true without a prefix is a setup error", () => {
+    expect(() => apply({ geoCookie: true })).toThrow("cookiePrefix")
   })
 })

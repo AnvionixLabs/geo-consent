@@ -19,6 +19,12 @@ drafted by Release Drafter from the merged pull requests.
 - **German** (`de`) messages. `ConsentLocale` gains `"de"`, and `de-*` visitors now get German, not English.
 - **Withdrawal clears more cookies:** Meta, Microsoft Advertising, LinkedIn, Reddit and TikTok first-party cookies.
 - **`requestGeo(request, from)`**, and `from` on `withGeo` / `geoResponse`: `"vercel"` and `"cloudfront"`.
+- **Head defaults for pages without a server:** `dist/geo-consent.defaults.js` (`AnvionixGeoConsentDefaults.apply`,
+  about 2 KB gzipped, package export `./defaults`) and `applyConsentDefaults` send the same defaults as
+  `ConsentDefaults`, at runtime, with the same `geoCookie` option.
+- **Consent records:** `consentResponse`'s new `record` hook gets each accepted choice (or clear) with its policy
+  version and times, no personal data, for the app's own log.
+- The `policy.ts` overview now says what the default `tagManager: "always"` does (Consent Mode "advanced").
 
 - **The server sets the consent cookie, so Safari keeps the choice past 7 days.** Safari caps cookies written by
   script at 7 days. New `consentEndpoint` option (controller, script build): after every write of the consent cookie

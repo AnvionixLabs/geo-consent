@@ -23,3 +23,18 @@ await build({
   legalComments: "none",
   banner: { js: `/*! @anvionixlabs/geo-consent ${version} | MIT | https://github.com/AnvionixLabs/geo-consent */` },
 })
+
+// The head defaults alone (dist/geo-consent.defaults.js, the AnvionixGeoConsentDefaults global): small, so a static
+// page can load it first in <head>, before GTM, without the banner's code.
+await build({
+  entryPoints: [join(root, "src", "global-defaults.ts")],
+  outfile: join(root, "dist", "geo-consent.defaults.js"),
+  bundle: true,
+  format: "iife",
+  globalName: "AnvionixGeoConsentDefaults",
+  platform: "browser",
+  target: "es2019",
+  minify: true,
+  legalComments: "none",
+  banner: { js: `/*! @anvionixlabs/geo-consent ${version} defaults | MIT | https://github.com/AnvionixLabs/geo-consent */` },
+})

@@ -188,3 +188,38 @@ test("the server keeps the policy version the page stored", async () => {
   const cookie = response.headers.get("Set-Cookie") ?? ""
   expect(parseConsent(cookie.slice(cookie.indexOf("=") + 1, cookie.indexOf(";")))?.policyVersion).toBe("2")
 })
+
+// G2: a record of each consent decision, for the app's own log.
+test("record: one entry per accepted post, with the choice, policy version and times; no personal data", async () => {
+  const entries: unknown[] = []
+  const value = consentValue({ choice: { analytics: true, ads: false }, gpc: true, ts: 1234, policyVersion: "2" })
+  const response = await consentResponse(post(JSON.stringify({ value })), { ...OPTIONS, record: (entry) => void entries.push(entry) })
+  expect(response.status).toBe(204)
+  expect(entries).toEqual([{ action: "set", choice: { analytics: true, ads: false }, gpc: true, policyVersion: "2", chosenAt: 1234, receivedAt: expect.any(Number) }])
+})
+
+test("record: a cleared choice is recorded as such; refused posts are not recorded", async () => {
+  const record = vi.fn()
+  await consentResponse(post(JSON.stringify({ value: null })), { ...OPTIONS, record })
+  expect(record).toHaveBeenCalledWith({ action: "clear", receivedAt: expect.any(Number) }, expect.any(Request))
+  record.mockClear()
+  await consentResponse(post("not json"), { ...OPTIONS, record })
+  await consentResponse(post(JSON.stringify({ value: VALUE }), { "Sec-Fetch-Site": "cross-site" }), { ...OPTIONS, record })
+  await consentResponse(new Request("https://app.example.com/__consent"), { ...OPTIONS, record })
+  expect(record).not.toHaveBeenCalled()
+})
+
+test("record: awaited, and a failing hook never changes the answer", async () => {
+  let done = false
+  const slow = async () => {
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    done = true
+  }
+  const ok = await consentResponse(post(JSON.stringify({ value: VALUE })), { ...OPTIONS, record: slow })
+  expect(done).toBe(true)
+  expect(ok.status).toBe(204)
+  const thrown = await consentResponse(post(JSON.stringify({ value: VALUE })), { ...OPTIONS, record: () => { throw new Error("log down") } })
+  const rejected = await consentResponse(post(JSON.stringify({ value: VALUE })), { ...OPTIONS, record: () => Promise.reject(new Error("log down")) })
+  expect([thrown.status, rejected.status]).toEqual([204, 204])
+  expect(thrown.headers.get("Set-Cookie")).toContain("xy_consent=")
+})

@@ -3,7 +3,9 @@
  * and the container loader. The container id always comes from the app; nothing is hard-coded.
  */
 import { consentDefaults } from "./choice.js"
-import { resolvePolicy, type PolicyInput } from "./policy.js"
+import { readCookie } from "./cookies.js"
+import { parseGeoValue } from "./geo/index.js"
+import { consentRequired, globalPrivacyControl, resolvePolicy, type PolicyInput } from "./policy.js"
 
 type DataLayerEntry = Record<string, unknown> | IArguments
 type AnalyticsWindow = { dataLayer?: DataLayerEntry[] }
@@ -61,6 +63,25 @@ export function consentDefaultsScript(policy?: PolicyInput, { geoCookie }: Conse
     "if(R.indexOf(c)>=0)return true;if(g[2])return R.indexOf(c+'-'+g[2])>=0;" +
     "for(var j=0;j<R.length;j++)if(R[j].indexOf(c+'-')===0)return U;return false})()"
   return `${head}var d=${required}?${json(consentDefaults(false, policy, true))}:${pick};${tail}`
+}
+
+/**
+ * The same defaults as `consentDefaultsScript`, sent now, for pages that can't inline a script built on the
+ * server (static HTML, the script build's `geo-consent.defaults.js`). Call it once, first in `<head>`, before GTM.
+ * With `geoCookie`, the location cookie decides too: where it needs consent, or is missing or unreadable (with
+ * `requireConsentWhenUnknown`), everything is denied by default everywhere.
+ */
+export function applyConsentDefaults(
+  policy?: PolicyInput,
+  { geoCookie }: ConsentDefaultsOptions = {},
+  page: { cookie?: string; navigator?: unknown } = {
+    cookie: typeof document === "undefined" ? "" : document.cookie,
+    navigator: typeof navigator === "undefined" ? undefined : navigator,
+  },
+): void {
+  const consentFirst = geoCookie !== undefined && consentRequired(parseGeoValue(readCookie(page.cookie, geoCookie)), policy)
+  const defaults = consentFirst ? consentDefaults(false, policy, true) : consentDefaults(globalPrivacyControl(page.navigator), policy)
+  for (const settings of defaults) gtag("consent", "default", settings)
 }
 
 const SCRIPT_ID = "gtm-script"
