@@ -1,7 +1,7 @@
 // Cloudflare geo for Workers and servers (src/geo).
 import { expect, test } from "vitest"
 
-import { cookieValue, geoResponse, geoSetCookie, parseGeoValue, requestGeo, withGeo } from "../src/geo/index.js"
+import { cookieValue, geoResponse, geoSetCookie, parseGeoValue, requestGeo, toGeo, withGeo } from "../src/geo/index.js"
 
 const COOKIE = "xy_geo"
 const options = { cookie: COOKIE }
@@ -24,6 +24,13 @@ test("reads the country and subdivision, ignores unknown ones", () => {
   expect(requestGeo(visit("T1"))).toBeNull()
   expect(requestGeo(visit("in"))).toBeNull()
   expect(requestGeo(visit(undefined))).toBeNull()
+})
+
+test("takes the subdivision alone or in the full ISO form", () => {
+  expect(toGeo("CA", "QC")).toEqual({ country: "CA", region: "QC" })
+  expect(toGeo("CA", "CA-QC")).toEqual({ country: "CA", region: "QC" })
+  expect(toGeo("US", "CA-QC")).toEqual({ country: "US" })
+  expect(toGeo("CA", "CA-")).toEqual({ country: "CA" })
 })
 
 test("falls back to Cloudflare's visitor location headers", () => {
