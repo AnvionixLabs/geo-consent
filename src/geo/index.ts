@@ -50,7 +50,9 @@ const GEO_HEADERS: Readonly<Record<GeoSource, readonly [country: string, region:
  * for the request (`from`, default Cloudflare: `request.cf` first, else its headers); null when unknown.
  */
 export function requestGeo(request: Request, from: GeoSource = "cloudflare"): Geo | null {
-  const [country, region] = GEO_HEADERS[from]
+  const names = GEO_HEADERS[from] as (typeof GEO_HEADERS)[GeoSource] | undefined
+  if (!names) return null
+  const [country, region] = names
   const header = (name: string) => request.headers.get(name)?.toUpperCase() ?? undefined
   if (from !== "cloudflare") return toGeo(header(country), header(region))
   const cf = (request as Request & WithCf).cf
@@ -90,15 +92,16 @@ export function geoSetCookie(name: string, geo: Geo): string {
 export type GeoCookieOptions = {
   /** The cookie's name (`cookieNames(prefix).geo`). */
   cookie: string
-  /** The host that reads the location (`withGeo`, `geoResponse`); default Cloudflare. */
-  from?: GeoSource
 }
+
+/** For `withGeo` and `geoResponse`: the cookie, and the host that reads the location (default Cloudflare). */
+export type GeoRequestOptions = GeoCookieOptions & { from?: GeoSource }
 
 /**
  * The response with the location cookie added when the visitor's location is known and the request
  * does not already say it; otherwise the response as it is.
  */
-export function withGeo(request: Request, response: Response, { cookie, from }: GeoCookieOptions): Response {
+export function withGeo(request: Request, response: Response, { cookie, from }: GeoRequestOptions): Response {
   const geo = requestGeo(request, from)
   if (!geo || cookieValue(request.headers.get("Cookie"), cookie) === geoValue(geo)) return response
   response.headers.append("Set-Cookie", geoSetCookie(cookie, geo))
@@ -109,7 +112,7 @@ export function withGeo(request: Request, response: Response, { cookie, from }: 
 }
 
 /** The location as JSON (`{"country":"CA","region":"QC"}`, `{}` when unknown), never cached, with the cookie. */
-export function geoResponse(request: Request, options: GeoCookieOptions): Response {
+export function geoResponse(request: Request, options: GeoRequestOptions): Response {
   const geo = requestGeo(request, options.from)
   const response = new Response(JSON.stringify(geo ?? {}), {
     headers: { "Content-Type": "application/json", "Cache-Control": "private, no-store" },

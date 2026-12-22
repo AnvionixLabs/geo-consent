@@ -122,3 +122,7 @@ test("withGeo and geoResponse take the host", async () => {
   expect(withGeo(request, new Response("page"), { cookie: "xy_geo" }).headers.get("Set-Cookie")).toBeNull()
   expect(await geoResponse(request, { cookie: "xy_geo", from: "vercel" }).json()).toEqual({ country: "CA", region: "QC" })
 })
+
+test("an unknown host (from plain JavaScript) reads nothing", () => {
+  expect(requestGeo(headers({ "CF-IPCountry": "DE" }), "bogus" as "vercel")).toBeNull()
+})

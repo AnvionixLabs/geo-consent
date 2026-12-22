@@ -28,7 +28,8 @@ import {
 } from "./choice.js"
 import { cookieAssignment, expireCookie, readCookie, trackingCookieNames } from "./cookies.js"
 import { dataLayer, gtag, loadTagManager } from "./gtm.js"
-import { globalPrivacyControl, resolvePolicy, type ConsentPolicy, type Geo } from "./policy.js"
+import { parseGeoValue } from "./geo/index.js"
+import { consentRequired, globalPrivacyControl, resolvePolicy, type ConsentPolicy, type Geo } from "./policy.js"
 import { CONSENT_MAX_AGE, checkPolicyVersion, consentValue, isCurrentConsent, parseConsent, type CookieNames } from "./storage.js"
 
 /** The app's settings, with its consent policy (`regions`, `extraRegions`, `requireConsentWhenUnknown`, `categories`). */
@@ -63,11 +64,12 @@ export type ConsentConfig = ConsentPolicy & {
    */
   policyVersion?: string
   /**
-   * The data layer event pushed after the choice in force changes once Google Tag Manager is running
-   * (a saved choice, or region defaults applied after the banner or the location cookie asked first):
-   * `{ event: "consent_update", consent: { analytics, ads, … } }`. A GTM Custom Event trigger on it
-   * re-fires tags that were held back for consent, on the page where the visitor chose. Default
-   * `"consent_update"`; `false` pushes nothing.
+   * The data layer event pushed when a category is newly granted once Google Tag Manager is running (a
+   * saved choice, or region defaults applied after the banner or the location cookie asked first):
+   * `{ event: "consent_update", consent: { analytics, ads, … }, granted: ["ads"] }`. A GTM Custom Event
+   * trigger on it re-fires tags that were held back for consent, on the page where the visitor chose;
+   * condition each trigger on `granted` containing the tag's category so a tag that already ran doesn't
+   * run twice. Default `"consent_update"`; `false` pushes nothing.
    */
   consentEvent?: string | false
 }
@@ -180,19 +182,46 @@ export function createConsentController(config: ConsentConfig, environment?: () 
 
   const notify = () => listeners.forEach((listener) => listener())
   const gpc = () => globalPrivacyControl(env()?.navigator)
-  /** The stored choice for the current policy version; with `anyVersion`, an older version's too (for withdrawals). */
-  const storedChoice = (anyVersion = false): StoredChoice | null => {
+  /** The stored choice, whatever its policy version (withdrawals: tags ran with its grants). */
+  const anyStored = (): (StoredChoice & { current: boolean }) | null => {
     const stored = parseConsent(readCookie(cookiesOf(env()), config.cookies.consent))
-    if (!stored || !(anyVersion || isCurrentConsent(stored, config.policyVersion))) return null
-    return { choice: normalizeChoice(stored.choice, policy), gpc: stored.gpc }
+    if (!stored) return null
+    return { choice: normalizeChoice(stored.choice, policy), gpc: stored.gpc, current: isCurrentConsent(stored, config.policyVersion) }
+  }
+  /**
+   * The stored choice that applies: one for the current policy version; an older version's only where consent
+   * doesn't come first (`where` known and outside the regions), so a changed policy asks again there and never
+   * turns a recorded refusal back into the region's "on" defaults elsewhere.
+   */
+  const storedChoice = (where: Geo | null | undefined = geo): StoredChoice | null => {
+    const stored = anyStored()
+    if (!stored) return null
+    if (stored.current || (where !== undefined && !consentRequired(where, policy))) return { choice: stored.choice, gpc: stored.gpc }
+    return null
+  }
+  /** What the visitor allowed before this save or clear: the stored grants of any version, plus the choice in force. */
+  const allowedBefore = (): ConsentChoice | null => {
+    const stored = anyStored()?.choice ?? null
+    const inForce = geo === undefined ? null : choiceInForce(storedChoice(), geo, gpc(), policy)
+    if (!stored || !inForce) return stored ?? inForce
+    const union: ConsentChoice = { ...stored }
+    for (const id of Object.keys(inForce)) union[id] = Boolean(stored[id] || inForce[id])
+    return union
+  }
+  /** The location the server already put in the cookie (before `setGeo`); undefined when there is none. */
+  const cookieGeo = (): Geo | null | undefined => {
+    const value = readCookie(cookiesOf(env()), config.cookies.geo)
+    return value === null || value === undefined ? undefined : parseGeoValue(value)
   }
   const emit = (choice: ConsentChoice) => choiceListeners.forEach((listener) => listener(choice))
   const consentEvent = config.consentEvent ?? "consent_update"
   // Only once GTM has started (its `gtm.js` event is queued): earlier, GTM's first event already sees the
-  // update, and an event queued before `gtm.js` would fire the same tags twice on one page.
-  const announce = (choice: ConsentChoice) => {
-    if (!consentEvent || !dataLayer().some((entry) => (entry as Record<string, unknown>).event === "gtm.js")) return
-    dataLayer().push({ event: consentEvent, consent: { ...choice } })
+  // update, and an event queued before `gtm.js` would fire the same tags twice on one page. Only when something
+  // is newly granted (`granted` lists it): tags held back for it can now run; nothing else re-fires.
+  const announce = (choice: ConsentChoice, before: ConsentChoice | null) => {
+    if (!consentEvent || !dataLayer().some((entry) => (entry as Record<string, unknown> | null)?.event === "gtm.js")) return
+    const granted = Object.keys(choice).filter((id) => choice[id] && !before?.[id])
+    if (granted.length) dataLayer().push({ event: consentEvent, consent: { ...choice }, granted })
   }
   const loadTags = (choice: ConsentChoice | null) => {
     const current = env()
@@ -202,13 +231,19 @@ export function createConsentController(config: ConsentConfig, environment?: () 
   }
 
   // "always": the container loads at once, after a stored choice's update, so GTM's first event already sees it.
+  // Without one, when the location cookie is already there and says the banner will ask, the denied update goes
+  // first too: GTM's first event must not see Google's own reading of the location as granted.
   function start() {
     if (started || tagManager !== "always" || !env()) return
     started = true
-    const stored = storedChoice()
+    const early = geo === undefined ? cookieGeo() : geo
+    const stored = storedChoice(early)
     if (stored) {
       gtag("consent", "update", consentSignals(storedInForce(stored, gpc(), policy), policy))
       storedSent = true
+    } else if (early !== undefined && !choiceInForce(null, early, gpc(), policy)) {
+      gtag("consent", "update", consentSignals(rejectAll(policy), policy))
+      deniedSent = true
     }
     loadTags(null)
   }
@@ -230,7 +265,8 @@ export function createConsentController(config: ConsentConfig, environment?: () 
     // defaults that denied by the location cookie (missing or stale): say what is in force now.
     if (stored ? !storedSent : deniedSent || deniedByDefault()) {
       gtag("consent", "update", consentSignals(choice, policy))
-      announce(choice)
+      // Before this update GTM had everything denied (the banner's update, or the head defaults).
+      announce(choice, null)
     }
     emit(choice)
     loadTags(choice)
@@ -241,7 +277,7 @@ export function createConsentController(config: ConsentConfig, environment?: () 
   function deniedByDefault(): boolean {
     const signals = Object.keys(consentSignals(rejectAll(policy), policy))
     for (const entry of dataLayer()) {
-      const [command, kind, settings] = Array.from(entry as ArrayLike<unknown>)
+      const [command, kind, settings] = Array.from((entry ?? []) as ArrayLike<unknown>)
       if (command !== "consent" || kind !== "default" || typeof settings !== "object" || settings === null || "region" in settings) continue
       return signals.every((signal) => (settings as Record<string, unknown>)[signal] === "denied")
     }
@@ -256,8 +292,8 @@ export function createConsentController(config: ConsentConfig, environment?: () 
     // Outside the consent regions the defaults were already on: turning them off is a withdrawal too.
     // A stored grant counts as given even while GPC overrides it: earlier pages ran with it, so its cookies must go.
     // An older policy version's grants count too: tags ran with them.
-    const stored = storedChoice(true)
-    const previous = stored ? stored.choice : choiceInForce(null, geo ?? null, gpc(), policy)
+    const previous = allowedBefore()
+    const inForce = geo === undefined ? null : choiceInForce(storedChoice(), geo, gpc(), policy)
     const value = consentValue({ choice, gpc: gpc(), ts: Date.now(), policyVersion: config.policyVersion })
     doc.cookie = cookieAssignment(config.cookies.consent, value, {
       hostname: loc.hostname,
@@ -272,7 +308,7 @@ export function createConsentController(config: ConsentConfig, environment?: () 
       withdraw(current, previous, choice)
       return
     }
-    announce(choice)
+    announce(choice, inForce)
     emit(choice)
     loadTags(choice)
     notify()
@@ -283,18 +319,19 @@ export function createConsentController(config: ConsentConfig, environment?: () 
     const current = env()
     if (!current) return
     const { document: doc, location: loc } = current
-    const stored = storedChoice(true)
+    const previous = allowedBefore()
+    const inForce = geo === undefined ? null : choiceInForce(storedChoice(), geo, gpc(), policy)
     for (const expired of expireCookie(config.cookies.consent, loc.hostname, config.domain)) doc.cookie = expired
     sync(null)
     reopened = false
     const next = choiceInForce(null, geo ?? null, gpc(), policy)
-    if (stored && isRevoke(stored.choice, next ?? rejectAll(policy))) {
-      withdraw(current, stored.choice, next ?? rejectAll(policy))
+    if (previous && isRevoke(previous, next ?? rejectAll(policy))) {
+      withdraw(current, previous, next ?? rejectAll(policy))
       return
     }
     if (next) {
       gtag("consent", "update", consentSignals(next, policy))
-      announce(next)
+      announce(next, inForce)
     }
     notify()
   }

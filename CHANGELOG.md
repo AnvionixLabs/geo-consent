@@ -8,6 +8,18 @@ drafted by Release Drafter from the merged pull requests.
 
 ## Unreleased
 
+- **No tracking while the banner asks.** The controller sends a denied `gtag('consent', 'update', …)` whenever the
+  banner is waiting for a choice, before GTM loads when the location cookie is already there. New optional
+  `geoCookie` for `ConsentDefaults` / `consentDefaultsScript`: the head defaults also follow the app's own location
+  cookie (denied when it needs consent or is missing), not only Google's reading.
+- **`policyVersion`** (controller, script build): stored with each choice (`"pv"`); a choice under another version
+  asks again where consent comes first. Its grants still count for a withdrawal.
+- **`consent_update` data layer event** when a category is newly granted after GTM started, with `granted`; rename
+  or turn off with `consentEvent`.
+- **German** (`de`) messages. `ConsentLocale` gains `"de"`, and `de-*` visitors now get German, not English.
+- **Withdrawal clears more cookies:** Meta, Microsoft Advertising, LinkedIn, Reddit and TikTok first-party cookies.
+- **`requestGeo(request, from)`**, and `from` on `withGeo` / `geoResponse`: `"vercel"` and `"cloudfront"`.
+
 - **The server sets the consent cookie, so Safari keeps the choice past 7 days.** Safari caps cookies written by
   script at 7 days. New `consentEndpoint` option (controller, script build): after every write of the consent cookie
   the page also posts its value there (same-origin, fire-and-forget). New `@anvionixlabs/geo-consent/server` with

@@ -43,21 +43,24 @@ const COOKIE_NAME = /^[A-Za-z0-9_-]+$/
  * app's policy (its regions and categories, never user input); pass the same policy as the controller.
  */
 export function consentDefaultsScript(policy?: PolicyInput, { geoCookie }: ConsentDefaultsOptions = {}): string {
+  // JSON inside an inline <script>: `<` escaped, so no value can close the element.
+  const json = (value: unknown) => JSON.stringify(value).replace(/</g, "\\u003c")
   const head = "window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments)}"
   const tail = "for(var i=0;i<d.length;i++)gtag('consent','default',d[i]);"
-  const pick = `navigator.globalPrivacyControl===true?${JSON.stringify(consentDefaults(true, policy))}:${JSON.stringify(consentDefaults(false, policy))}`
+  const pick = `navigator.globalPrivacyControl===true?${json(consentDefaults(true, policy))}:${json(consentDefaults(false, policy))}`
   if (geoCookie === undefined) return `${head}var d=${pick};${tail}`
   if (!COOKIE_NAME.test(geoCookie)) throw new Error(`Invalid cookie name: ${geoCookie}`)
   const { regions, requireConsentWhenUnknown } = resolvePolicy(policy)
-  // The same rule as `consentRequired`, on the cookie's value (`DE`, `CA-QC`): listed country, listed
-  // subdivision, a country with listed subdivisions but none known (unknown), anything unreadable (unknown).
+  // The same rule as `consentRequired` on the cookie's raw value (`DE`, `CA-QC`, as `geoSetCookie` writes it and
+  // `parseGeoValue` reads it): listed country, listed subdivision, a country with listed subdivisions but none
+  // known (unknown), anything else (unknown). In a function, so it adds no globals.
   const required =
-    `function q(){var R=${JSON.stringify(regions)},U=${requireConsentWhenUnknown ? "true" : "false"},v=null;` +
-    `try{var m=document.cookie.match(/(?:^|;\\s*)${geoCookie}=([^;]*)/);v=m&&decodeURIComponent(m[1])}catch(e){}` +
-    "var g=v&&/^([A-Z]{2})(?:-([A-Z0-9]{1,3}))?$/.exec(v);if(!g||g[1]==='XX')return U;var c=g[1];" +
+    `(function(){var R=${json(regions)},U=${requireConsentWhenUnknown ? "true" : "false"};` +
+    `var m=document.cookie.match(/(?:^|;\\s*)${geoCookie}=([^;]*)/);` +
+    "var g=m&&/^([A-Z]{2})(?:-([A-Z0-9]{1,3}))?$/.exec(m[1]);if(!g||g[1]==='XX')return U;var c=g[1];" +
     "if(R.indexOf(c)>=0)return true;if(g[2])return R.indexOf(c+'-'+g[2])>=0;" +
-    "for(var i=0;i<R.length;i++)if(R[i].indexOf(c+'-')===0)return U;return false}"
-  return `${head}${required}var d=q()?${JSON.stringify(consentDefaults(false, policy, true))}:${pick};${tail}`
+    "for(var j=0;j<R.length;j++)if(R[j].indexOf(c+'-')===0)return U;return false})()"
+  return `${head}var d=${required}?${json(consentDefaults(false, policy, true))}:${pick};${tail}`
 }
 
 const SCRIPT_ID = "gtm-script"

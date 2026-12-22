@@ -56,7 +56,7 @@ export function expireCookie(name: string, hostname: string, domain: string): st
   return [expired, `${expired}; Domain=${host}`, ...(shared ? [`${expired}; Domain=${shared}`] : [])]
 }
 
-/** Google Analytics, Google Ads and Microsoft Clarity cookies. */
+/** A known tracking cookie on the site's own domain (Google, Clarity, Meta, Microsoft Advertising, LinkedIn, Reddit, TikTok). */
 export function isTrackingCookie(name: string): boolean {
   return /^(_ga|_gcl)/.test(name) || TRACKING_COOKIES.includes(name)
 }
@@ -64,10 +64,11 @@ export function isTrackingCookie(name: string): boolean {
 /**
  * First-party cookies set by common tags, cleared on withdrawal: Google Analytics (`_gid`), Microsoft
  * Clarity (`_clck`, `_clsk`), Meta Pixel (`_fbp`, `_fbc`), Microsoft Advertising UET (`_uetsid`,
- * `_uetvid`), LinkedIn Insight (`li_fat_id`) and the Reddit Pixel (`_rdt_uuid`, `_rdt_cid`); `_ga*`
- * and `_gcl*` by prefix.
+ * `_uetvid`, `_uetmsclkid`), LinkedIn Insight (`li_fat_id`), the Reddit Pixel (`_rdt_uuid`, `_rdt_cid`)
+ * and the TikTok Pixel (`_ttp`); `_ga*` and `_gcl*` by prefix. Only cookies on the site's own domain:
+ * what a vendor keeps on its own domain, or in local storage, is the vendor's to clear.
  */
-const TRACKING_COOKIES: readonly string[] = ["_gid", "_clck", "_clsk", "_fbp", "_fbc", "_uetsid", "_uetvid", "li_fat_id", "_rdt_uuid", "_rdt_cid"]
+const TRACKING_COOKIES: readonly string[] = ["_gid", "_clck", "_clsk", "_fbp", "_fbc", "_uetsid", "_uetvid", "_uetmsclkid", "li_fat_id", "_rdt_uuid", "_rdt_cid", "_ttp"]
 
 /**
  * Tracking cookies present in `document.cookie`: Google Analytics, Google Ads, Microsoft Clarity,

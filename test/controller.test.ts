@@ -60,9 +60,8 @@ test("always (default): GTM loads at once, before any choice, after the head def
   controller.rejectAll()
   expect(browser.scripts).toHaveLength(1)
   expect(browser.reload).not.toHaveBeenCalled()
-  // The update, then the consent_update event for GTM triggers.
-  expect([...dataLayer()].at(-2)).toMatchObject({ 0: "consent", 1: "update", 2: { analytics_storage: "denied", ad_storage: "denied" } })
-  expect([...dataLayer()].at(-1)).toEqual({ event: "consent_update", consent: { analytics: false, ads: false } })
+  // Nothing newly granted, so no consent_update event after it.
+  expect([...dataLayer()].pop()).toMatchObject({ 0: "consent", 1: "update", 2: { analytics_storage: "denied", ad_storage: "denied" } })
 })
 
 test("always: a stored choice's update is queued before gtm.js, and only once", () => {
@@ -152,7 +151,7 @@ test("on the server there is no snapshot", () => {
 // P1: the banner is waiting, so nothing may run as granted, whatever the head defaults said.
 const updates = () =>
   [...dataLayer()]
-    .map((entry) => Array.from(entry as ArrayLike<unknown>))
+    .map((entry) => Array.from((entry ?? []) as ArrayLike<unknown>))
     .filter(([command, kind]) => command === "consent" && kind === "update")
     .map(([, , settings]) => settings as Record<string, string>)
 
@@ -242,12 +241,28 @@ test("policyVersion: an older version's choice, or one without a version, asks a
   }
 })
 
-test("policyVersion: outside the regions an older choice gives way to the region defaults", () => {
+test("policyVersion: outside the regions an older refusal still applies (never switched back on)", () => {
   const browser = fakeBrowser()
   browser.jar.set("xy_consent", stored({ analytics: false, ads: false, pv: "1" }))
   const controller = createConsentController(versioned, () => browser.env)
+  const seen = vi.fn()
+  controller.onConsent(seen)
   controller.setGeo({ country: "US" })
-  expect(controller.getSnapshot()).toMatchObject({ bannerOpen: false, choice: { analytics: true, ads: true } })
+  expect(controller.getSnapshot()).toMatchObject({ bannerOpen: false, choice: { analytics: false, ads: false } })
+  expect(seen).toHaveBeenCalledWith({ analytics: false, ads: false })
+  expect(updates().at(-1)).toMatchObject({ analytics_storage: "denied", ad_storage: "denied" })
+})
+
+test("policyVersion: outside the regions, rejecting after an older grant withdraws it", () => {
+  const browser = fakeBrowser()
+  browser.jar.set("xy_consent", stored({ pv: "1" }))
+  browser.jar.set("_ga", "GA1.1")
+  const controller = createConsentController(versioned, () => browser.env)
+  controller.setGeo({ country: "US" })
+  controller.open()
+  controller.rejectAll()
+  expect(browser.jar.has("_ga")).toBe(false)
+  expect(browser.reload).toHaveBeenCalled()
 })
 
 test("policyVersion: rejecting after an older grant withdraws it (cookies cleared, page reloaded)", () => {
@@ -275,7 +290,7 @@ test("no policyVersion: every stored choice stays valid (unchanged behaviour)", 
 })
 
 // P3: a data layer event after the choice in force changes, once GTM is running.
-const events = () => [...dataLayer()].filter((entry) => "event" in (entry as object)).map((entry) => entry as Record<string, unknown>)
+const events = () => [...dataLayer()].filter((entry) => entry && "event" in (entry as object)).map((entry) => entry as Record<string, unknown>)
 
 test("consent_update after a saved choice, after gtm.js, with the choice", () => {
   const browser = fakeBrowser()
@@ -284,7 +299,7 @@ test("consent_update after a saved choice, after gtm.js, with the choice", () =>
   expect(events().map((event) => event.event)).toEqual(["gtm.js"])
   controller.acceptAll()
   expect(events().map((event) => event.event)).toEqual(["gtm.js", "consent_update"])
-  expect(events().at(-1)).toEqual({ event: "consent_update", consent: { analytics: true, ads: true } })
+  expect(events().at(-1)).toEqual({ event: "consent_update", consent: { analytics: true, ads: true }, granted: ["analytics", "ads"] })
 })
 
 test("consent_update when region defaults are granted after the banner asked (location unknown, then outside)", () => {
@@ -348,4 +363,73 @@ test("withdrawal clears Meta, Microsoft Advertising, LinkedIn and Reddit cookies
   controller.setGeo({ country: "DE" })
   controller.rejectAll()
   expect([...browser.jar.keys()].sort()).toEqual(["session", "xy_consent"])
+})
+
+test("consent_update only for what is newly granted: once, never for a reject or an unchanged save", () => {
+  const browser = fakeBrowser()
+  browser.jar.set("xy_consent", stored({ analytics: true, ads: false }))
+  const controller = createConsentController(config, () => browser.env)
+  controller.setGeo({ country: "DE" })
+  controller.open()
+  controller.save({ analytics: true, ads: false })
+  expect(events().map((event) => event.event)).toEqual(["gtm.js"])
+  controller.open()
+  controller.acceptAll()
+  expect(events().at(-1)).toEqual({ event: "consent_update", consent: { analytics: true, ads: true }, granted: ["ads"] })
+  controller.open()
+  controller.acceptAll()
+  expect(events().filter((event) => event.event === "consent_update")).toHaveLength(1)
+})
+
+test("start: with the location cookie already saying a consent region, the denied update goes before gtm.js", () => {
+  const browser = fakeBrowser()
+  browser.jar.set("xy_geo", "DE")
+  const controller = createConsentController(config, () => browser.env)
+  const order = () =>
+    [...dataLayer()].map((entry) => {
+      const item = entry as Record<string | number, unknown>
+      return "event" in item ? item.event : `${String(item[0])}:${String(item[1])}`
+    })
+  expect(order()).toEqual(["consent:update", "gtm.js"])
+  controller.setGeo({ country: "DE" })
+  expect(order()).toEqual(["consent:update", "gtm.js"])
+  expect(updates()).toEqual([expect.objectContaining({ analytics_storage: "denied", ad_storage: "denied" })])
+})
+
+test("start: an unreadable location cookie counts as unknown (denied first); none at all changes nothing", () => {
+  const unreadable = fakeBrowser()
+  unreadable.jar.set("xy_geo", "nonsense")
+  createConsentController(config, () => unreadable.env)
+  expect(updates()).toEqual([expect.objectContaining({ analytics_storage: "denied" })])
+  dataLayer().length = 0
+  const none = fakeBrowser()
+  createConsentController(config, () => none.env)
+  expect(updates()).toEqual([])
+})
+
+test("start: the location cookie outside the regions sends nothing early, and the cookie's location later grants nothing extra", () => {
+  const browser = fakeBrowser()
+  browser.jar.set("xy_geo", "US")
+  const controller = createConsentController(config, () => browser.env)
+  controller.setGeo({ country: "US" })
+  expect(updates()).toEqual([])
+  expect(events().map((event) => event.event)).toEqual(["gtm.js"])
+})
+
+test("start: the cookie said a consent region, the later location is outside: granted by an update and announced", () => {
+  const browser = fakeBrowser()
+  browser.jar.set("xy_geo", "DE")
+  const controller = createConsentController(config, () => browser.env)
+  controller.setGeo({ country: "US" })
+  expect(updates().at(-1)).toMatchObject({ analytics_storage: "granted", ad_storage: "granted" })
+  expect(events().at(-1)).toMatchObject({ event: "consent_update", granted: ["analytics", "ads"] })
+})
+
+test("a null entry in the data layer breaks nothing", () => {
+  const browser = fakeBrowser()
+  dataLayer().push(null as unknown as Record<string, unknown>)
+  const controller = createConsentController(config, () => browser.env)
+  controller.setGeo({ country: "DE" })
+  controller.acceptAll()
+  expect(events().at(-1)?.event).toBe("consent_update")
 })

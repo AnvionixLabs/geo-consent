@@ -69,6 +69,24 @@ describe("with geoCookie: the app's reading of the location decides too", () => 
     expect(first(withCookie("xy_geo=DE", undefined, true))).toMatchObject(DENIED)
   })
 
+  test("reads the raw value, as parseGeoValue does (an encoded value is unknown)", () => {
+    expect(first(withCookie("xy_geo=CA%2DQC", { requireConsentWhenUnknown: false }))).toMatchObject(GRANTED)
+    expect(first(withCookie("xy_geo=CA%2DQC"))).toMatchObject(DENIED)
+  })
+
+  test("adds no globals besides dataLayer, gtag and the existing loop variables", () => {
+    const page: Record<string, unknown> = { document: { cookie: "xy_geo=DE" }, navigator: {} }
+    page.window = page
+    runInNewContext(consentDefaultsScript(undefined, { geoCookie: "xy_geo" }), page)
+    expect(Object.keys(page).sort()).toEqual(["d", "dataLayer", "document", "gtag", "i", "navigator", "window"])
+  })
+
+  test("no value can close the inline script element", () => {
+    const script = consentDefaultsScript({ regions: ["</script><script>alert(1)//"] }, { geoCookie: "xy_geo" })
+    expect(script).not.toContain("</")
+    expect(script).not.toContain("<script")
+  })
+
   test("refuses a cookie name that could break out of the script", () => {
     expect(() => consentDefaultsScript(undefined, { geoCookie: "x=/;alert(1)//" })).toThrow("Invalid cookie name")
   })

@@ -9,7 +9,7 @@
 Region-aware cookie consent and Google Consent Mode v2: the consent regions, Global Privacy Control, the consent
 cookie, Google Tag Manager loading, ad attribution under consent, a React banner (your components, a ready-made look,
 or fully headless), a framework-free script for WordPress, Shopify and static sites, the copy in seven languages and
-Cloudflare geo helpers.
+geo helpers for Cloudflare, Vercel and CloudFront.
 
 **[Live demo](https://anvionixlabs.github.io/geo-consent/)**: pick a country, Global Privacy Control, a language and a
 theme, and watch the banner and the Consent Mode `gtag` calls.
@@ -71,7 +71,9 @@ The two readings can differ (a VPN, a mobile carrier, a border region). So that 
 banner asks:
 
 - the controller sends a denied `gtag('consent', 'update', …)` whenever the banner is waiting for a choice (consent
-  region or unknown location, no stored choice), whatever Google's reading was;
+  region or unknown location, no stored choice). When the location cookie is already there as the controller starts,
+  this goes out before GTM loads; when the location arrives later (a JSON route), it follows GTM's first event, so
+  only `geoCookie` below covers that first event;
 - when your server sets the location cookie on the page's own response, pass its name to the head defaults
   (`<ConsentDefaults geoCookie={COOKIES.geo} />` or `consentDefaultsScript(policy, { geoCookie })`): the first default
   is then denied everywhere when your reading needs consent or is missing, and the controller grants by an update once
@@ -79,20 +81,23 @@ banner asks:
 
 ### Re-firing tags after a choice
 
-After the choice in force changes on a page where GTM is already running (a saved choice, or region defaults applied
+When a category is newly granted on a page where GTM is already running (a saved choice, or region defaults applied
 once the banner or the location cookie asked first), the controller pushes
-`{ event: "consent_update", consent: { analytics, ads, … } }`. Add a GTM Custom Event trigger on `consent_update` to
-the page-view tags that need consent, so a visitor who accepts is counted on that page. Rename it with `consentEvent`
-(controller and `init`), or turn it off with `consentEvent: false`. It is never pushed before GTM's `gtm.js` event,
-so a tag does not fire twice on one page.
+`{ event: "consent_update", consent: { analytics, ads, … }, granted: ["ads"] }`. Add a GTM Custom Event trigger on
+`consent_update` to the tags that need consent, with a condition on `granted` containing the tag's category (a Data
+Layer Variable): a visitor who accepts is counted on that page, and a tag that already ran is not run twice. Nothing
+is pushed when nothing new is granted (a reject, a save with no change), before GTM's `gtm.js` event, or on a
+withdrawal (the page reloads). Rename it with `consentEvent` (controller and `init`), or turn it off with
+`consentEvent: false`.
 
 ### Asking again when the policy changes
 
 Set `policyVersion` (`"2026-12"`, `"3"`: letters, digits, `.`, `_`, `-`, up to 32) on the controller (and `init`). It
 is stored with each choice (`"pv"` in the cookie, kept by `consentResponse`). When you change the banner's text, the
 categories or the regions, change the version: a choice stored under another version, or none, counts as no choice,
-so the banner asks again where consent comes first (elsewhere the region's defaults apply). Its grants still count as
-given, so rejecting now clears the tracking cookies. Without `policyVersion`, every stored choice stays valid.
+so the banner asks again where consent comes first. Elsewhere the older choice still applies (a visitor who refused is
+not switched back on by the region's defaults). Its grants still count as given, so rejecting now clears the tracking
+cookies. Without `policyVersion`, every stored choice stays valid.
 
 ### Where the location comes from
 
@@ -222,7 +227,7 @@ export const consent = createConsentController({
   gtmId: GTM_ID,              // "" = no Google script ever loads
   // tagManager: "after-consent", // default "always": GTM loads on every page, after the defaults
   // extraRegions: ["IN"],
-  // extraTrackingCookies: ["_fbp"],
+  // extraTrackingCookies: ["_my_tracker"], // besides the known ones (isTrackingCookie)
 })
 
 /** "Cookie preferences" in a footer or account menu. */
@@ -529,7 +534,8 @@ With a bundler but no React, `mountConsentBanner(controller, { messages, policyH
 Prefer to set the defaults inside GTM? The
 [Geo Consent GTM template](https://github.com/AnvionixLabs/geo-consent-gtm-template) sets the same region defaults
 (with your extra regions, GPC and the unknown-region option) on the Consent Initialization trigger and applies the
-stored choice from this package's cookie.
+stored choice from this package's cookie. It does not yet know `policyVersion` or `geoCookie`: with either, set the
+defaults with `ConsentDefaults` / `consentDefaultsScript` instead.
 
 ## Geo (Workers and servers)
 
@@ -547,8 +553,10 @@ export default {
 }
 ```
 
-- `requestGeo(request)`: `request.cf.country` / `regionCode`, else the `CF-IPCountry` / `CF-Region-Code` headers
-  (turn on "Add visitor location headers" for servers behind Cloudflare); `null` for local runs, Tor (`T1`) and `XX`.
+- `requestGeo(request, from?)`: by default Cloudflare's `request.cf.country` / `regionCode`, else the `CF-IPCountry` /
+  `CF-Region-Code` headers (turn on "Add visitor location headers" for servers behind Cloudflare); `from: "vercel"` or
+  `"cloudfront"` reads those hosts' headers instead. `null` for local runs, Tor (`T1`) and `XX`. `withGeo` and
+  `geoResponse` take the same `from`.
 - `withGeo`: adds the session cookie (`IN`, `CA-QC`; readable by the page, gone when the browser closes) only when the
   request doesn't already carry it, and marks such responses private so no shared cache mixes locations. Pages should
   vary on `Cookie`.
