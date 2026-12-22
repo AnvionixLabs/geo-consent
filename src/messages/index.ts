@@ -1,9 +1,9 @@
 /**
- * The banner's copy in six languages (en, es, fr, pt, ar, zh), plain objects an app can override
+ * The banner's copy in seven languages (en, es, fr, de, pt, ar, zh), plain objects an app can override
  * key by key, per locale, and extend with new locales:
  *
  *   getConsentMessages("fr", { body: "…" })                       // one locale's override
- *   getConsentMessages(locale, {}, { de: { title: "Cookies", … } }) // a catalogue: new or changed locales
+ *   getConsentMessages(locale, {}, { it: { title: "Cookie", … } })  // a catalogue: new or changed locales
  *
  * Arabic (and any right-to-left language) is `rtl` (`consentDir`).
  */
@@ -34,7 +34,7 @@ export type ConsentMessages = {
   categories?: Readonly<Record<string, CategoryMessages>>
 }
 
-export const CONSENT_LOCALES = ["en", "es", "fr", "pt", "ar", "zh"] as const
+export const CONSENT_LOCALES = ["en", "es", "fr", "de", "pt", "ar", "zh"] as const
 export type ConsentLocale = (typeof CONSENT_LOCALES)[number]
 
 export const consentMessages: Readonly<Record<ConsentLocale, Readonly<ConsentMessages>>> = {
@@ -88,6 +88,23 @@ export const consentMessages: Readonly<Record<ConsentLocale, Readonly<ConsentMes
     gpcConflict: "Votre navigateur demande aux sites de ne pas utiliser vos données à des fins publicitaires. Garder les cookies publicitaires activés ?",
     gpcKeep: "Garder",
     gpcTurnOff: "Désactiver",
+  },
+  de: {
+    title: "Cookies",
+    body: "Cookies, die für die Anmeldung, Ihre Sicherheit und das Speichern Ihrer Einstellungen (etwa der Sprache) nötig sind, sind immer aktiv. Mit Ihrer Einwilligung verwenden wir außerdem Analyse- und Werbe-Cookies.",
+    policy: "Cookie-Richtlinie",
+    analytics: "Analyse",
+    analyticsLabel: "Analyse-Cookies",
+    ads: "Werbung",
+    adsLabel: "Werbe-Cookies",
+    reject: "Alle ablehnen",
+    choose: "Einstellungen",
+    save: "Auswahl speichern",
+    accept: "Alle akzeptieren",
+    preferencesTitle: "Cookie-Einstellungen",
+    gpcConflict: "Ihr Browser bittet Websites, Ihre Daten nicht für Werbung zu nutzen. Werbe-Cookies aktiviert lassen?",
+    gpcKeep: "Aktiviert lassen",
+    gpcTurnOff: "Deaktivieren",
   },
   pt: {
     title: "Cookies",
@@ -159,7 +176,7 @@ export function consentDir(locale: string | null | undefined): "ltr" | "rtl" {
   return RTL.includes(baseLanguage(locale)) ? "rtl" : "ltr"
 }
 
-/** Per-locale messages an app adds or changes: `{ de: {…}, "pt-br": { accept: "…" } }`. */
+/** Per-locale messages an app adds or changes: `{ it: {…}, "pt-br": { accept: "…" } }`. */
 export type ConsentCatalog = Readonly<Record<string, Partial<ConsentMessages>>>
 
 /**

@@ -60,7 +60,9 @@ test("always (default): GTM loads at once, before any choice, after the head def
   controller.rejectAll()
   expect(browser.scripts).toHaveLength(1)
   expect(browser.reload).not.toHaveBeenCalled()
-  expect([...dataLayer()].pop()).toMatchObject({ 0: "consent", 1: "update", 2: { analytics_storage: "denied", ad_storage: "denied" } })
+  // The update, then the consent_update event for GTM triggers.
+  expect([...dataLayer()].at(-2)).toMatchObject({ 0: "consent", 1: "update", 2: { analytics_storage: "denied", ad_storage: "denied" } })
+  expect([...dataLayer()].at(-1)).toEqual({ event: "consent_update", consent: { analytics: false, ads: false } })
 })
 
 test("always: a stored choice's update is queued before gtm.js, and only once", () => {
@@ -270,4 +272,80 @@ test("no policyVersion: every stored choice stays valid (unchanged behaviour)", 
   const controller = createConsentController(config, () => browser.env)
   controller.setGeo({ country: "DE" })
   expect(controller.getSnapshot()?.bannerOpen).toBe(false)
+})
+
+// P3: a data layer event after the choice in force changes, once GTM is running.
+const events = () => [...dataLayer()].filter((entry) => "event" in (entry as object)).map((entry) => entry as Record<string, unknown>)
+
+test("consent_update after a saved choice, after gtm.js, with the choice", () => {
+  const browser = fakeBrowser()
+  const controller = createConsentController(config, () => browser.env)
+  controller.setGeo({ country: "DE" })
+  expect(events().map((event) => event.event)).toEqual(["gtm.js"])
+  controller.acceptAll()
+  expect(events().map((event) => event.event)).toEqual(["gtm.js", "consent_update"])
+  expect(events().at(-1)).toEqual({ event: "consent_update", consent: { analytics: true, ads: true } })
+})
+
+test("consent_update when region defaults are granted after the banner asked (location unknown, then outside)", () => {
+  const browser = fakeBrowser()
+  const controller = createConsentController(config, () => browser.env)
+  controller.setGeo(null)
+  controller.setGeo({ country: "US" })
+  expect(events().at(-1)).toMatchObject({ event: "consent_update", consent: { analytics: true, ads: true } })
+})
+
+test("no consent_update for unchanged region defaults, a stored choice on load, or the banner's denied update", () => {
+  for (const [geo, cookie] of [[{ country: "US" }, null], [{ country: "DE" }, stored({})], [{ country: "DE" }, null]] as const) {
+    dataLayer().length = 0
+    const browser = fakeBrowser()
+    if (cookie) browser.jar.set("xy_consent", cookie)
+    const controller = createConsentController(config, () => browser.env)
+    controller.setGeo(geo)
+    expect(events().map((event) => event.event)).toEqual(["gtm.js"])
+  }
+})
+
+test("after-consent: no consent_update before GTM; GTM's first event sees the choice", () => {
+  const browser = fakeBrowser()
+  const controller = createConsentController(afterConsent, () => browser.env)
+  controller.setGeo({ country: "DE" })
+  controller.acceptAll()
+  expect(events().map((event) => event.event)).toEqual(["gtm.js"])
+  expect(browser.scripts).toHaveLength(1)
+})
+
+test("consentEvent renames the event; false pushes none", () => {
+  const renamed = fakeBrowser()
+  const a = createConsentController({ ...config, consentEvent: "cookie_choice" }, () => renamed.env)
+  a.setGeo({ country: "DE" })
+  a.acceptAll()
+  expect(events().at(-1)?.event).toBe("cookie_choice")
+  dataLayer().length = 0
+  const silent = fakeBrowser()
+  const b = createConsentController({ ...config, consentEvent: false }, () => silent.env)
+  b.setGeo({ country: "DE" })
+  b.acceptAll()
+  expect(events().map((event) => event.event)).toEqual(["gtm.js"])
+})
+
+test("no consent_update on a withdrawal: the page reloads", () => {
+  const browser = fakeBrowser()
+  browser.jar.set("xy_consent", stored({}))
+  const controller = createConsentController(config, () => browser.env)
+  controller.setGeo({ country: "DE" })
+  controller.rejectAll()
+  expect(browser.reload).toHaveBeenCalled()
+  expect(events().map((event) => event.event)).toEqual(["gtm.js"])
+})
+
+// P5: other tags' first-party cookies go on withdrawal too.
+test("withdrawal clears Meta, Microsoft Advertising, LinkedIn and Reddit cookies", () => {
+  const browser = fakeBrowser()
+  browser.jar.set("xy_consent", stored({}))
+  for (const name of ["_fbp", "_fbc", "_uetsid", "_uetvid", "li_fat_id", "_rdt_uuid", "_rdt_cid", "session"]) browser.jar.set(name, "1")
+  const controller = createConsentController(config, () => browser.env)
+  controller.setGeo({ country: "DE" })
+  controller.rejectAll()
+  expect([...browser.jar.keys()].sort()).toEqual(["session", "xy_consent"])
 })

@@ -17,6 +17,7 @@ import {
   expireCookie,
   globalPrivacyControl,
   isRevoke,
+  isTrackingCookie,
   parseConsent,
   readConsent,
   rejectAll,
@@ -201,4 +202,11 @@ describe("regions", () => {
     expect(showBanner(null, { country: "US" }, true, false)).toBe(true)
     expect(showBanner({ choice: { analytics: true, ads: true }, gpc: false }, { country: "DE" }, false, false)).toBe(false)
   })
+})
+
+test("known tracking cookies: Google, Clarity, Meta, Microsoft Advertising, LinkedIn, Reddit; nothing else", () => {
+  for (const name of ["_ga", "_ga_X1", "_gcl_au", "_gid", "_clck", "_clsk", "_fbp", "_fbc", "_uetsid", "_uetvid", "li_fat_id", "_rdt_uuid", "_rdt_cid"]) {
+    expect(isTrackingCookie(name), name).toBe(true)
+  }
+  for (const name of ["session", "_fbpx", "li_at", "xy_consent", "_uet"]) expect(isTrackingCookie(name), name).toBe(false)
 })

@@ -44,6 +44,8 @@ export type InitOptions = ConsentPolicy &
     consentEndpoint?: string
     /** The consent policy's version: a choice stored under another one asks again. */
     policyVersion?: string
+    /** The data layer event after a choice (default `"consent_update"`); `false` for none. */
+    consentEvent?: string | false
     onConsent?: (choice: ConsentChoice) => void
     onWithdraw?: (previous: ConsentChoice, next: ConsentChoice) => void
   }
@@ -70,6 +72,7 @@ export function init(options: InitOptions): ConsentInstance {
     extraTrackingCookies: options.extraTrackingCookies,
     consentEndpoint: options.consentEndpoint,
     policyVersion: options.policyVersion,
+    consentEvent: options.consentEvent,
   })
   const offs: (() => void)[] = []
   if (options.onConsent) offs.push(controller.onConsent(options.onConsent))

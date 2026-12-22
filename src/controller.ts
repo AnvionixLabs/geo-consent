@@ -46,7 +46,7 @@ export type ConsentConfig = ConsentPolicy & {
    * choice in force grants something.
    */
   tagManager?: TagManagerMode
-  /** More cookies to delete on withdrawal, besides Google's, Clarity's and the attribution cookie. */
+  /** More cookies to delete on withdrawal, besides the known tracking cookies (`isTrackingCookie`) and the attribution cookie. */
   extraTrackingCookies?: readonly string[]
   /**
    * A same-origin path (`/__consent`) answered by `consentResponse` (`@anvionixlabs/geo-consent/server`).
@@ -62,6 +62,14 @@ export type ConsentConfig = ConsentPolicy & {
    * given: rejecting now withdraws them (cookies cleared). Omit = every stored choice stays valid.
    */
   policyVersion?: string
+  /**
+   * The data layer event pushed after the choice in force changes once Google Tag Manager is running
+   * (a saved choice, or region defaults applied after the banner or the location cookie asked first):
+   * `{ event: "consent_update", consent: { analytics, ads, … } }`. A GTM Custom Event trigger on it
+   * re-fires tags that were held back for consent, on the page where the visitor chose. Default
+   * `"consent_update"`; `false` pushes nothing.
+   */
+  consentEvent?: string | false
 }
 
 /** When Google Tag Manager loads: on every page (`"always"`) or once consent allows tags. */
@@ -179,6 +187,13 @@ export function createConsentController(config: ConsentConfig, environment?: () 
     return { choice: normalizeChoice(stored.choice, policy), gpc: stored.gpc }
   }
   const emit = (choice: ConsentChoice) => choiceListeners.forEach((listener) => listener(choice))
+  const consentEvent = config.consentEvent ?? "consent_update"
+  // Only once GTM has started (its `gtm.js` event is queued): earlier, GTM's first event already sees the
+  // update, and an event queued before `gtm.js` would fire the same tags twice on one page.
+  const announce = (choice: ConsentChoice) => {
+    if (!consentEvent || !dataLayer().some((entry) => (entry as Record<string, unknown>).event === "gtm.js")) return
+    dataLayer().push({ event: consentEvent, consent: { ...choice } })
+  }
   const loadTags = (choice: ConsentChoice | null) => {
     const current = env()
     if (!current || !config.gtmId) return
@@ -213,7 +228,10 @@ export function createConsentController(config: ConsentConfig, environment?: () 
     applied = true
     // A stored choice: sent once (`start` may have). Region defaults after a denied update, or after head
     // defaults that denied by the location cookie (missing or stale): say what is in force now.
-    if (stored ? !storedSent : deniedSent || deniedByDefault()) gtag("consent", "update", consentSignals(choice, policy))
+    if (stored ? !storedSent : deniedSent || deniedByDefault()) {
+      gtag("consent", "update", consentSignals(choice, policy))
+      announce(choice)
+    }
     emit(choice)
     loadTags(choice)
   }
@@ -254,6 +272,7 @@ export function createConsentController(config: ConsentConfig, environment?: () 
       withdraw(current, previous, choice)
       return
     }
+    announce(choice)
     emit(choice)
     loadTags(choice)
     notify()
@@ -273,7 +292,10 @@ export function createConsentController(config: ConsentConfig, environment?: () 
       withdraw(current, stored.choice, next ?? rejectAll(policy))
       return
     }
-    if (next) gtag("consent", "update", consentSignals(next, policy))
+    if (next) {
+      gtag("consent", "update", consentSignals(next, policy))
+      announce(next)
+    }
     notify()
   }
 

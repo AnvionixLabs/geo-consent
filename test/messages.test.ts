@@ -1,4 +1,4 @@
-// The six-language copy (src/messages).
+// The seven-language copy (src/messages).
 import { expect, test } from "vitest"
 
 import { categoryMessages, CONSENT_LOCALES, consentDir, consentLocale, consentMessages, getConsentMessages } from "../src/messages/index.js"
@@ -15,7 +15,8 @@ test("every locale has every English key, none empty", () => {
 test("regional and unknown locales fall back sensibly; Arabic is right-to-left", () => {
   expect(consentLocale("pt-BR")).toBe("pt")
   expect(consentLocale("zh_Hans")).toBe("zh")
-  expect(consentLocale("de")).toBe("en")
+  expect(consentLocale("de-AT")).toBe("de")
+  expect(consentLocale("it")).toBe("en")
   expect(consentLocale(undefined)).toBe("en")
   expect(consentDir("ar")).toBe("rtl")
   expect(consentDir("ar-EG")).toBe("rtl")
@@ -30,10 +31,10 @@ test("an app overrides any message", () => {
 })
 
 test("a catalogue adds a locale and changes one per locale; right-to-left beyond Arabic", () => {
-  const catalog = { de: { title: "Cookies", accept: "Alle akzeptieren" }, "pt-br": { save: "Salvar" }, fr: { reject: "Non merci" } }
-  const de = getConsentMessages("de-AT", {}, catalog)
-  expect(de.accept).toBe("Alle akzeptieren")
-  expect(de.reject).toBe("Reject all")
+  const catalog = { it: { title: "Cookie", accept: "Accetta tutto" }, "pt-br": { save: "Salvar" }, fr: { reject: "Non merci" } }
+  const italian = getConsentMessages("it-CH", {}, catalog)
+  expect(italian.accept).toBe("Accetta tutto")
+  expect(italian.reject).toBe("Reject all")
   expect(getConsentMessages("pt-BR", {}, catalog).save).toBe("Salvar")
   expect(getConsentMessages("pt", {}, catalog).save).toBe("Salvar escolhas")
   expect(getConsentMessages("fr", { accept: "Oui" }, catalog)).toMatchObject({ reject: "Non merci", accept: "Oui" })

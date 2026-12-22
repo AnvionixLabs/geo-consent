@@ -31,14 +31,31 @@ export function toGeo(country: unknown, region?: unknown): Geo | null {
 }
 
 /**
- * The country (ISO two letters) and subdivision (ISO 3166-2 code without the country) Cloudflare
- * saw for the request: `request.cf` first, else the `CF-IPCountry` / `CF-Region-Code` headers; null
- * when unknown.
+ * Who reads the visitor's location for the request: Cloudflare (`request.cf`, or the `CF-IPCountry` /
+ * `CF-Region-Code` headers), Vercel (`x-vercel-ip-country` / `x-vercel-ip-country-region`) or Amazon
+ * CloudFront (`CloudFront-Viewer-Country` / `CloudFront-Viewer-Country-Region`, forwarded to the origin
+ * by an origin request policy). Name only the host you run on: it overwrites its own headers, but a
+ * visitor can send another host's.
  */
-export function requestGeo(request: Request): Geo | null {
+export type GeoSource = "cloudflare" | "vercel" | "cloudfront"
+
+const GEO_HEADERS: Readonly<Record<GeoSource, readonly [country: string, region: string]>> = {
+  cloudflare: ["CF-IPCountry", "CF-Region-Code"],
+  vercel: ["x-vercel-ip-country", "x-vercel-ip-country-region"],
+  cloudfront: ["CloudFront-Viewer-Country", "CloudFront-Viewer-Country-Region"],
+}
+
+/**
+ * The country (ISO two letters) and subdivision (ISO 3166-2 code without the country) the host saw
+ * for the request (`from`, default Cloudflare: `request.cf` first, else its headers); null when unknown.
+ */
+export function requestGeo(request: Request, from: GeoSource = "cloudflare"): Geo | null {
+  const [country, region] = GEO_HEADERS[from]
+  const header = (name: string) => request.headers.get(name)?.toUpperCase() ?? undefined
+  if (from !== "cloudflare") return toGeo(header(country), header(region))
   const cf = (request as Request & WithCf).cf
   if (cf?.country !== undefined) return toGeo(cf.country, cf.regionCode)
-  return toGeo(request.headers.get("CF-IPCountry")?.toUpperCase(), request.headers.get("CF-Region-Code")?.toUpperCase() ?? undefined)
+  return toGeo(header(country), header(region))
 }
 
 /** The cookie's value: `IN`, `CA-QC`. */
@@ -73,14 +90,16 @@ export function geoSetCookie(name: string, geo: Geo): string {
 export type GeoCookieOptions = {
   /** The cookie's name (`cookieNames(prefix).geo`). */
   cookie: string
+  /** The host that reads the location (`withGeo`, `geoResponse`); default Cloudflare. */
+  from?: GeoSource
 }
 
 /**
  * The response with the location cookie added when the visitor's location is known and the request
  * does not already say it; otherwise the response as it is.
  */
-export function withGeo(request: Request, response: Response, { cookie }: GeoCookieOptions): Response {
-  const geo = requestGeo(request)
+export function withGeo(request: Request, response: Response, { cookie, from }: GeoCookieOptions): Response {
+  const geo = requestGeo(request, from)
   if (!geo || cookieValue(request.headers.get("Cookie"), cookie) === geoValue(geo)) return response
   response.headers.append("Set-Cookie", geoSetCookie(cookie, geo))
   if (!(response.headers.get("Cache-Control") ?? "").includes("no-store")) {
@@ -91,7 +110,7 @@ export function withGeo(request: Request, response: Response, { cookie }: GeoCoo
 
 /** The location as JSON (`{"country":"CA","region":"QC"}`, `{}` when unknown), never cached, with the cookie. */
 export function geoResponse(request: Request, options: GeoCookieOptions): Response {
-  const geo = requestGeo(request)
+  const geo = requestGeo(request, options.from)
   const response = new Response(JSON.stringify(geo ?? {}), {
     headers: { "Content-Type": "application/json", "Cache-Control": "private, no-store" },
   })

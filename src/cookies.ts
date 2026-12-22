@@ -58,12 +58,20 @@ export function expireCookie(name: string, hostname: string, domain: string): st
 
 /** Google Analytics, Google Ads and Microsoft Clarity cookies. */
 export function isTrackingCookie(name: string): boolean {
-  return /^(_ga|_gcl)/.test(name) || ["_gid", "_clck", "_clsk"].includes(name)
+  return /^(_ga|_gcl)/.test(name) || TRACKING_COOKIES.includes(name)
 }
 
 /**
+ * First-party cookies set by common tags, cleared on withdrawal: Google Analytics (`_gid`), Microsoft
+ * Clarity (`_clck`, `_clsk`), Meta Pixel (`_fbp`, `_fbc`), Microsoft Advertising UET (`_uetsid`,
+ * `_uetvid`), LinkedIn Insight (`li_fat_id`) and the Reddit Pixel (`_rdt_uuid`, `_rdt_cid`); `_ga*`
+ * and `_gcl*` by prefix.
+ */
+const TRACKING_COOKIES: readonly string[] = ["_gid", "_clck", "_clsk", "_fbp", "_fbc", "_uetsid", "_uetvid", "li_fat_id", "_rdt_uuid", "_rdt_cid"]
+
+/**
  * Tracking cookies present in `document.cookie`: Google Analytics, Google Ads, Microsoft Clarity,
- * plus the app's own (`extra`: its attribution cookie, anything else consent covers).
+ * Meta, Microsoft Advertising, LinkedIn and Reddit (`isTrackingCookie`), plus the app's own (`extra`: its attribution cookie, anything else consent covers).
  */
 export function trackingCookieNames(cookies: string, extra: readonly string[] = []): string[] {
   const names = cookies

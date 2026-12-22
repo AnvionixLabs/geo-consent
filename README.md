@@ -8,7 +8,7 @@
 
 Region-aware cookie consent and Google Consent Mode v2: the consent regions, Global Privacy Control, the consent
 cookie, Google Tag Manager loading, ad attribution under consent, a React banner (your components, a ready-made look,
-or fully headless), a framework-free script for WordPress, Shopify and static sites, the copy in six languages and
+or fully headless), a framework-free script for WordPress, Shopify and static sites, the copy in seven languages and
 Cloudflare geo helpers.
 
 **[Live demo](https://anvionixlabs.github.io/geo-consent/)**: pick a country, Global Privacy Control, a language and a
@@ -29,7 +29,7 @@ policy link, components).
 | `@anvionixlabs/geo-consent/react` | `ConsentProvider`, `useConsent()` (headless), `ConsentBanner`, `ConsentDefaults`, `useGeo` | React 18+ |
 | `@anvionixlabs/geo-consent/dom` | `mountConsentBanner`: the banner without React | nothing |
 | `@anvionixlabs/geo-consent/styles.css` | An optional ready-made look, branded with CSS custom properties | nothing |
-| `@anvionixlabs/geo-consent/messages` | The banner's copy: en, es, fr, pt, ar (right-to-left), zh; add your own | nothing |
+| `@anvionixlabs/geo-consent/messages` | The banner's copy: en, es, fr, de, pt, ar (right-to-left), zh; add your own | nothing |
 | `@anvionixlabs/geo-consent/geo` | The visitor's location from Cloudflare (Workers, headers) or any host's country header, the location cookie, a browser store | nothing |
 | `dist/geo-consent.global.js` | A `<script>` build: the `AnvionixGeoConsent` global | nothing |
 
@@ -77,6 +77,15 @@ banner asks:
   is then denied everywhere when your reading needs consent or is missing, and the controller grants by an update once
   it knows the visitor is outside the consent regions. Without it the defaults follow Google's reading alone.
 
+### Re-firing tags after a choice
+
+After the choice in force changes on a page where GTM is already running (a saved choice, or region defaults applied
+once the banner or the location cookie asked first), the controller pushes
+`{ event: "consent_update", consent: { analytics, ads, … } }`. Add a GTM Custom Event trigger on `consent_update` to
+the page-view tags that need consent, so a visitor who accepts is counted on that page. Rename it with `consentEvent`
+(controller and `init`), or turn it off with `consentEvent: false`. It is never pushed before GTM's `gtm.js` event,
+so a tag does not fire twice on one page.
+
 ### Asking again when the policy changes
 
 Set `policyVersion` (`"2026-12"`, `"3"`: letters, digits, `.`, `_`, `-`, up to 32) on the controller (and `init`). It
@@ -94,8 +103,11 @@ subdivision) to the page, as the `geo` you give `ConsentProvider` / `controller.
 | --- | --- | --- |
 | Cloudflare Workers | `request.cf.country` / `request.cf.regionCode` (`requestGeo`) | A Worker script on the route: `withGeo` on pages it serves, or `geoResponse` on `/__geo` for static assets that skip the Worker (see [Geo](#geo-workers-and-servers)). A static-assets-only Worker (no `main`) never sees the request, so the location stays unknown. |
 | Behind Cloudflare (any server) | `CF-IPCountry` / `CF-Region-Code` headers (`requestGeo` reads them too) | Turn on "Add visitor location headers" (Managed Transforms) for the subdivision. |
-| Vercel | `x-vercel-ip-country` / `x-vercel-ip-country-region` request headers | Middleware (`proxy.ts` / `middleware.ts`) or a route handler: `toGeo(country, region)`, then `geoSetCookie(name, geo)` on the response, or JSON at a `/__geo` route (see [Geo](#geo-workers-and-servers)). |
-| Other hosts and CDNs | The CDN's country header (CloudFront `CloudFront-Viewer-Country`, Fastly, Akamai…), or your own IP lookup | Pass it through `toGeo` (the subdivision as `QC` or `CA-QC`), then the same cookie or a custom geo endpoint the browser store calls. |
+| Vercel | `x-vercel-ip-country` / `x-vercel-ip-country-region` request headers (`requestGeo(request, "vercel")`) | Middleware (`proxy.ts` / `middleware.ts`): `withGeo(request, response, { cookie, from: "vercel" })`, or `geoResponse(request, { cookie, from: "vercel" })` in a route handler (see [Geo](#geo-workers-and-servers)). |
+| Amazon CloudFront (Amplify, S3, your origin) | `CloudFront-Viewer-Country` / `CloudFront-Viewer-Country-Region` (`requestGeo(request, "cloudfront")`) | An origin request policy that forwards both headers to the origin; then `from: "cloudfront"` as for Vercel. |
+| Other hosts and CDNs | The CDN's country header (Fastly, Akamai…), or your own IP lookup | Pass it through `toGeo` (the subdivision as `QC` or `CA-QC`), then the same cookie or a custom geo endpoint the browser store calls. |
+
+Name only the host you run on (`from`): each host overwrites its own headers, but a visitor can send another host's.
 
 **Without it the location is unknown, so the banner shows everywhere, by design** (`requireConsentWhenUnknown: true`):
 the package can't tell a visitor in India from one in Germany and asks both. Set `requireConsentWhenUnknown: false`
@@ -145,8 +157,9 @@ is on the app's domain or a subdomain (host-only elsewhere, e.g. localhost or a 
 Cookie names come from the app: `cookieNames("xy")` gives `xy_consent` (the choice), `xy_attr` (ad attribution) and
 `xy_geo` (the location). An app that already has users keeps its names: `cookieNames("xy", { consent: "old_consent" })`.
 
-Withdrawing a granted category (including turning off a region default) clears Google Analytics, Google Ads and
-Microsoft Clarity cookies, the attribution cookie and `extraTrackingCookies`, on the host and on `.<domain>`, calls
+Withdrawing a granted category (including turning off a region default) clears Google Analytics, Google Ads,
+Microsoft Clarity, Meta Pixel, Microsoft Advertising (UET), LinkedIn Insight and Reddit Pixel cookies set on your
+domain, the attribution cookie and `extraTrackingCookies`, on the host and on `.<domain>`, calls
 your `onWithdraw` hook, and reloads the page so no tag keeps running with the old choice.
 
 ### Safari and cookie lifetime
@@ -460,9 +473,9 @@ consentDir("ar")                                             // "rtl" (also he, 
 
 // Per-locale overrides and new locales: a catalogue, merged over the built-in language.
 const catalog = {
-  de: { title: "Cookies", body: "…", policy: "Cookie-Richtlinie", analytics: "Statistik", analyticsLabel: "Statistik-Cookies",
-        ads: "Werbung", adsLabel: "Werbe-Cookies", reject: "Alle ablehnen", choose: "Einstellungen",
-        save: "Auswahl speichern", accept: "Alle akzeptieren", preferencesTitle: "Cookie-Einstellungen" },
+  it: { title: "Cookie", body: "…", policy: "Informativa sui cookie", analytics: "Statistiche", analyticsLabel: "Cookie statistici",
+        ads: "Pubblicità", adsLabel: "Cookie pubblicitari", reject: "Rifiuta tutto", choose: "Impostazioni",
+        save: "Salva scelte", accept: "Accetta tutto", preferencesTitle: "Preferenze cookie" },
   fr: { reject: "Non merci" },
   "pt-br": { save: "Salvar" },                              // a full locale beats its language
 }
