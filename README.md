@@ -77,7 +77,7 @@ subdivision) to the page, as the `geo` you give `ConsentProvider` / `controller.
 | Cloudflare Workers | `request.cf.country` / `request.cf.regionCode` (`requestGeo`) | A Worker script on the route: `withGeo` on pages it serves, or `geoResponse` on `/__geo` for static assets that skip the Worker (see [Geo](#geo-workers-and-servers)). A static-assets-only Worker (no `main`) never sees the request, so the location stays unknown. |
 | Behind Cloudflare (any server) | `CF-IPCountry` / `CF-Region-Code` headers (`requestGeo` reads them too) | Turn on "Add visitor location headers" (Managed Transforms) for the subdivision. |
 | Vercel | `x-vercel-ip-country` / `x-vercel-ip-country-region` request headers | Middleware (`proxy.ts` / `middleware.ts`) or a route handler: `toGeo(country, region)`, then `geoSetCookie(name, geo)` on the response, or JSON at a `/__geo` route (see [Geo](#geo-workers-and-servers)). |
-| Other hosts and CDNs | The CDN's country header (CloudFront `CloudFront-Viewer-Country`, Fastly, Akamai…), or your own IP lookup | Pass it through `toGeo`, then the same cookie or a custom geo endpoint the browser store calls. |
+| Other hosts and CDNs | The CDN's country header (CloudFront `CloudFront-Viewer-Country`, Fastly, Akamai…), or your own IP lookup | Pass it through `toGeo` (the subdivision as `QC` or `CA-QC`), then the same cookie or a custom geo endpoint the browser store calls. |
 
 **Without it the location is unknown, so the banner shows everywhere, by design** (`requireConsentWhenUnknown: true`):
 the package can't tell a visitor in India from one in Germany and asks both. Set `requireConsentWhenUnknown: false`

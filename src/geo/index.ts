@@ -19,9 +19,14 @@ type WithCf = { cf?: { country?: unknown; regionCode?: unknown } }
 const COUNTRY = /^[A-Z]{2}$/
 const REGION = /^[A-Z0-9]{1,3}$/
 
-/** A country and subdivision checked: null for anything that isn't an ISO code (local runs, Tor's `T1`, `XX`). */
+/**
+ * A country and subdivision checked: null for anything that isn't an ISO code (local runs, Tor's `T1`, `XX`).
+ * The subdivision may come alone (`QC`) or in the full ISO 3166-2 form (`CA-QC`); a prefix for another
+ * country drops it.
+ */
 export function toGeo(country: unknown, region?: unknown): Geo | null {
   if (typeof country !== "string" || !COUNTRY.test(country) || country === "XX") return null
+  if (typeof region === "string" && region.startsWith(`${country}-`)) region = region.slice(country.length + 1)
   return typeof region === "string" && REGION.test(region) ? { country, region } : { country }
 }
 
