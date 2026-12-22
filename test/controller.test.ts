@@ -146,3 +146,128 @@ test("on the server there is no snapshot", () => {
   controller.setGeo({ country: "DE" })
   controller.acceptAll()
 })
+
+// P1: the banner is waiting, so nothing may run as granted, whatever the head defaults said.
+const updates = () =>
+  [...dataLayer()]
+    .map((entry) => Array.from(entry as ArrayLike<unknown>))
+    .filter(([command, kind]) => command === "consent" && kind === "update")
+    .map(([, , settings]) => settings as Record<string, string>)
+
+test("banner waiting (consent region, no choice): one explicit denied update", () => {
+  const browser = fakeBrowser()
+  const controller = createConsentController(config, () => browser.env)
+  controller.setGeo({ country: "DE" })
+  controller.setGeo({ country: "DE" })
+  expect(controller.getSnapshot()?.bannerOpen).toBe(true)
+  expect(updates()).toEqual([{ analytics_storage: "denied", ad_storage: "denied", ad_user_data: "denied", ad_personalization: "denied" }])
+})
+
+test("banner waiting (location unknown): denied update too", () => {
+  const browser = fakeBrowser()
+  const controller = createConsentController(config, () => browser.env)
+  controller.setGeo(null)
+  expect(updates()).toEqual([expect.objectContaining({ analytics_storage: "denied", ad_storage: "denied" })])
+})
+
+test("location unknown, then known outside the regions: the region defaults are granted by an update", () => {
+  const browser = fakeBrowser()
+  const controller = createConsentController(config, () => browser.env)
+  controller.setGeo(null)
+  controller.setGeo({ country: "US" })
+  expect(updates().at(-1)).toMatchObject({ analytics_storage: "granted", ad_storage: "granted" })
+  expect(controller.getSnapshot()?.bannerOpen).toBe(false)
+})
+
+test("outside the regions with Google's region defaults: no update (unchanged behaviour)", () => {
+  const browser = fakeBrowser()
+  const controller = createConsentController(config, () => browser.env)
+  controller.setGeo({ country: "US" })
+  expect(updates()).toEqual([])
+})
+
+test("head defaults denied by the location cookie: region defaults are granted by an update", () => {
+  const browser = fakeBrowser()
+  // What consentDefaultsScript(…, { geoCookie }) queued when the cookie was missing or said a consent region.
+  const queued = ["consent", "default", { analytics_storage: "denied", ad_storage: "denied", ad_user_data: "denied", ad_personalization: "denied", functionality_storage: "granted", security_storage: "granted", wait_for_update: 500 }]
+  dataLayer().push(queued as unknown as Record<string, unknown>)
+  const controller = createConsentController(config, () => browser.env)
+  controller.setGeo({ country: "IN" })
+  expect(updates()).toEqual([expect.objectContaining({ analytics_storage: "granted", ad_storage: "granted" })])
+})
+
+test("a stored choice is not followed by a denied update", () => {
+  const browser = fakeBrowser()
+  browser.jar.set("xy_consent", encodeURIComponent(JSON.stringify({ v: 1, analytics: true, ads: true, ts: 1 })))
+  const controller = createConsentController(config, () => browser.env)
+  controller.setGeo({ country: "DE" })
+  expect(updates()).toEqual([expect.objectContaining({ analytics_storage: "granted", ad_storage: "granted" })])
+})
+
+// P2: a changed policy asks again.
+const versioned = { ...config, policyVersion: "2" }
+const stored = (fields: Record<string, unknown>) => encodeURIComponent(JSON.stringify({ v: 1, analytics: true, ads: true, ts: 1, ...fields }))
+
+test("policyVersion: a choice is stored with the version", () => {
+  const browser = fakeBrowser()
+  const controller = createConsentController(versioned, () => browser.env)
+  controller.setGeo({ country: "DE" })
+  controller.acceptAll()
+  expect(JSON.parse(decodeURIComponent(browser.jar.get("xy_consent") ?? ""))).toMatchObject({ v: 1, analytics: true, ads: true, pv: "2" })
+  expect(controller.getSnapshot()?.bannerOpen).toBe(false)
+})
+
+test("policyVersion: a choice under the current version stands", () => {
+  const browser = fakeBrowser()
+  browser.jar.set("xy_consent", stored({ pv: "2" }))
+  const controller = createConsentController(versioned, () => browser.env)
+  controller.setGeo({ country: "DE" })
+  expect(controller.getSnapshot()).toMatchObject({ bannerOpen: false, stored: { analytics: true, ads: true } })
+})
+
+test("policyVersion: an older version's choice, or one without a version, asks again and is not applied", () => {
+  for (const fields of [{ pv: "1" }, {}]) {
+    dataLayer().length = 0
+    const browser = fakeBrowser()
+    browser.jar.set("xy_consent", stored(fields))
+    const controller = createConsentController(versioned, () => browser.env)
+    const seen = vi.fn()
+    controller.onConsent(seen)
+    controller.setGeo({ country: "DE" })
+    expect(controller.getSnapshot()).toMatchObject({ bannerOpen: true, stored: null, choice: null })
+    expect(seen).not.toHaveBeenCalled()
+    expect(updates()).toEqual([expect.objectContaining({ analytics_storage: "denied", ad_storage: "denied" })])
+  }
+})
+
+test("policyVersion: outside the regions an older choice gives way to the region defaults", () => {
+  const browser = fakeBrowser()
+  browser.jar.set("xy_consent", stored({ analytics: false, ads: false, pv: "1" }))
+  const controller = createConsentController(versioned, () => browser.env)
+  controller.setGeo({ country: "US" })
+  expect(controller.getSnapshot()).toMatchObject({ bannerOpen: false, choice: { analytics: true, ads: true } })
+})
+
+test("policyVersion: rejecting after an older grant withdraws it (cookies cleared, page reloaded)", () => {
+  const browser = fakeBrowser()
+  browser.jar.set("xy_consent", stored({ pv: "1" }))
+  browser.jar.set("_ga", "GA1.1")
+  const controller = createConsentController(versioned, () => browser.env)
+  controller.setGeo({ country: "DE" })
+  controller.rejectAll()
+  expect(browser.jar.has("_ga")).toBe(false)
+  expect(browser.reload).toHaveBeenCalled()
+  expect(JSON.parse(decodeURIComponent(browser.jar.get("xy_consent") ?? ""))).toMatchObject({ analytics: false, ads: false, pv: "2" })
+})
+
+test("policyVersion: refuses a version that can't travel in the cookie", () => {
+  expect(() => createConsentController({ ...config, policyVersion: "two words" }, () => null)).toThrow("Invalid policy version")
+})
+
+test("no policyVersion: every stored choice stays valid (unchanged behaviour)", () => {
+  const browser = fakeBrowser()
+  browser.jar.set("xy_consent", stored({ pv: "anything" }))
+  const controller = createConsentController(config, () => browser.env)
+  controller.setGeo({ country: "DE" })
+  expect(controller.getSnapshot()?.bannerOpen).toBe(false)
+})

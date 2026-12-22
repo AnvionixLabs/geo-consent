@@ -27,9 +27,9 @@ import {
   type StoredChoice,
 } from "./choice.js"
 import { cookieAssignment, expireCookie, readCookie, trackingCookieNames } from "./cookies.js"
-import { gtag, loadTagManager } from "./gtm.js"
+import { dataLayer, gtag, loadTagManager } from "./gtm.js"
 import { globalPrivacyControl, resolvePolicy, type ConsentPolicy, type Geo } from "./policy.js"
-import { CONSENT_MAX_AGE, consentValue, parseConsent, type CookieNames } from "./storage.js"
+import { CONSENT_MAX_AGE, checkPolicyVersion, consentValue, isCurrentConsent, parseConsent, type CookieNames } from "./storage.js"
 
 /** The app's settings, with its consent policy (`regions`, `extraRegions`, `requireConsentWhenUnknown`, `categories`). */
 export type ConsentConfig = ConsentPolicy & {
@@ -55,6 +55,13 @@ export type ConsentConfig = ConsentPolicy & {
    * full lifetime. Fire-and-forget; the cookie the page wrote stays either way. Omit = page cookie only.
    */
   consentEndpoint?: string
+  /**
+   * The version of the app's consent policy (`2026-12`, `3`): the banner's text, its categories, the
+   * regions. Stored with each choice; when it changes, a choice stored under another version (or none)
+   * counts as no choice, so the banner asks again where consent comes first. Its grants still count as
+   * given: rejecting now withdraws them (cookies cleared). Omit = every stored choice stays valid.
+   */
+  policyVersion?: string
 }
 
 /** When Google Tag Manager loads: on every page (`"always"`) or once consent allows tags. */
@@ -148,6 +155,7 @@ export function createConsentController(config: ConsentConfig, environment?: () 
   const env = environment ?? browser
   const resolved = resolvePolicy(config)
   checkCategories(resolved.categories)
+  if (config.policyVersion !== undefined) checkPolicyVersion(config.policyVersion)
   const policy: ConsentPolicy = { regions: resolved.regions, requireConsentWhenUnknown: resolved.requireConsentWhenUnknown, categories: resolved.categories }
   const listeners = new Set<Listener>()
   const choiceListeners = new Set<ChoiceListener>()
@@ -157,14 +165,18 @@ export function createConsentController(config: ConsentConfig, environment?: () 
   let applied = false
   let started = false
   let storedSent = false
+  // A "denied" update went out because the banner is waiting (see `apply`).
+  let deniedSent = false
   const tagManager: TagManagerMode = config.tagManager ?? "always"
   let cached: { key: string; snapshot: ConsentSnapshot } | null = null
 
   const notify = () => listeners.forEach((listener) => listener())
   const gpc = () => globalPrivacyControl(env()?.navigator)
-  const storedChoice = (): StoredChoice | null => {
+  /** The stored choice for the current policy version; with `anyVersion`, an older version's too (for withdrawals). */
+  const storedChoice = (anyVersion = false): StoredChoice | null => {
     const stored = parseConsent(readCookie(cookiesOf(env()), config.cookies.consent))
-    return stored ? { choice: normalizeChoice(stored.choice, policy), gpc: stored.gpc } : null
+    if (!stored || !(anyVersion || isCurrentConsent(stored, config.policyVersion))) return null
+    return { choice: normalizeChoice(stored.choice, policy), gpc: stored.gpc }
   }
   const emit = (choice: ConsentChoice) => choiceListeners.forEach((listener) => listener(choice))
   const loadTags = (choice: ConsentChoice | null) => {
@@ -191,11 +203,31 @@ export function createConsentController(config: ConsentConfig, environment?: () 
     const stored = storedChoice()
     const choice = choiceInForce(stored, geo, gpc(), policy)
     // No choice yet (consent first, or the region unknown): the banner asks; a later location may still apply defaults.
-    if (!choice) return
+    // Deny explicitly: the head defaults deny by Google's reading of the location (or, with `geoCookie`, by the
+    // cookie's), and this reading may differ. Tags must never run as granted while the banner is asking.
+    if (!choice) {
+      if (!deniedSent) gtag("consent", "update", consentSignals(rejectAll(policy), policy))
+      deniedSent = true
+      return
+    }
     applied = true
-    if (stored && !storedSent) gtag("consent", "update", consentSignals(choice, policy))
+    // A stored choice: sent once (`start` may have). Region defaults after a denied update, or after head
+    // defaults that denied by the location cookie (missing or stale): say what is in force now.
+    if (stored ? !storedSent : deniedSent || deniedByDefault()) gtag("consent", "update", consentSignals(choice, policy))
     emit(choice)
     loadTags(choice)
+  }
+
+  // The head script's first, region-less default denied every category: the app's own reading of the location
+  // (`geoCookie`) asked first. Anything granted later must then be said with an update.
+  function deniedByDefault(): boolean {
+    const signals = Object.keys(consentSignals(rejectAll(policy), policy))
+    for (const entry of dataLayer()) {
+      const [command, kind, settings] = Array.from(entry as ArrayLike<unknown>)
+      if (command !== "consent" || kind !== "default" || typeof settings !== "object" || settings === null || "region" in settings) continue
+      return signals.every((signal) => (settings as Record<string, unknown>)[signal] === "denied")
+    }
+    return false
   }
 
   function save(next: ConsentChoice) {
@@ -205,9 +237,10 @@ export function createConsentController(config: ConsentConfig, environment?: () 
     const { document: doc, location: loc } = current
     // Outside the consent regions the defaults were already on: turning them off is a withdrawal too.
     // A stored grant counts as given even while GPC overrides it: earlier pages ran with it, so its cookies must go.
-    const stored = storedChoice()
+    // An older policy version's grants count too: tags ran with them.
+    const stored = storedChoice(true)
     const previous = stored ? stored.choice : choiceInForce(null, geo ?? null, gpc(), policy)
-    const value = consentValue({ choice, gpc: gpc(), ts: Date.now() })
+    const value = consentValue({ choice, gpc: gpc(), ts: Date.now(), policyVersion: config.policyVersion })
     doc.cookie = cookieAssignment(config.cookies.consent, value, {
       hostname: loc.hostname,
       domain: config.domain,
@@ -231,7 +264,7 @@ export function createConsentController(config: ConsentConfig, environment?: () 
     const current = env()
     if (!current) return
     const { document: doc, location: loc } = current
-    const stored = storedChoice()
+    const stored = storedChoice(true)
     for (const expired of expireCookie(config.cookies.consent, loc.hostname, config.domain)) doc.cookie = expired
     sync(null)
     reopened = false

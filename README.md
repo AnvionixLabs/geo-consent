@@ -67,6 +67,24 @@ Two layers apply the regions: `ConsentDefaults` in `<head>` sets Google's defaul
 location (`gtag('consent', 'default', …)` with `region`), and the controller decides the banner and tag loading from the
 location your app passes (a Worker cookie, your API's reading of the request).
 
+The two readings can differ (a VPN, a mobile carrier, a border region). So that a visitor is never tracked while the
+banner asks:
+
+- the controller sends a denied `gtag('consent', 'update', …)` whenever the banner is waiting for a choice (consent
+  region or unknown location, no stored choice), whatever Google's reading was;
+- when your server sets the location cookie on the page's own response, pass its name to the head defaults
+  (`<ConsentDefaults geoCookie={COOKIES.geo} />` or `consentDefaultsScript(policy, { geoCookie })`): the first default
+  is then denied everywhere when your reading needs consent or is missing, and the controller grants by an update once
+  it knows the visitor is outside the consent regions. Without it the defaults follow Google's reading alone.
+
+### Asking again when the policy changes
+
+Set `policyVersion` (`"2026-12"`, `"3"`: letters, digits, `.`, `_`, `-`, up to 32) on the controller (and `init`). It
+is stored with each choice (`"pv"` in the cookie, kept by `consentResponse`). When you change the banner's text, the
+categories or the regions, change the version: a choice stored under another version, or none, counts as no choice,
+so the banner asks again where consent comes first (elsewhere the region's defaults apply). Its grants still count as
+given, so rejecting now clears the tracking cookies. Without `policyVersion`, every stored choice stays valid.
+
 ### Where the location comes from
 
 The package never looks the visitor up itself: **your host must pass the visitor's country** (and, for Quebec, the

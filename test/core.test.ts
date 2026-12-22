@@ -73,6 +73,10 @@ describe("the stored choice", () => {
     expect(parseConsent(encodeURIComponent('{"v":1,"analytics":"yes","ads":true,"ts":1}'))).toBeNull()
     expect(parseConsent(encodeURIComponent('{"v":1,"analytics":true,"ads":true}'))).toBeNull()
     expect(parseConsent(encodeURIComponent("null"))).toBeNull()
+    // The policy version (`pv`): kept when it is one, dropped (never a category) when it isn't.
+    expect(parseConsent(encodeURIComponent('{"v":1,"analytics":true,"ads":false,"pv":"2026-12","ts":1}'))).toMatchObject({ policyVersion: "2026-12", choice: { analytics: true, ads: false } })
+    expect(parseConsent(encodeURIComponent('{"v":1,"analytics":true,"ads":false,"pv":"a b","ts":1}'))).not.toHaveProperty("policyVersion")
+    expect(parseConsent(encodeURIComponent('{"v":1,"analytics":true,"ads":false,"pv":true,"ts":1}'))?.choice).toEqual({ analytics: true, ads: false })
   })
 })
 

@@ -181,3 +181,10 @@ test("a value carrying extra text is rebuilt, never echoed", async () => {
 test("refuses an invalid cookie name", async () => {
   await expect(consentResponse(post(JSON.stringify({ value: VALUE })), { cookie: "a;b" })).rejects.toThrow("Invalid cookie name")
 })
+
+test("the server keeps the policy version the page stored", async () => {
+  const value = consentValue({ choice: { analytics: true, ads: false }, gpc: false, ts: 1, policyVersion: "2" })
+  const response = await consentResponse(post(JSON.stringify({ value })), OPTIONS)
+  const cookie = response.headers.get("Set-Cookie") ?? ""
+  expect(parseConsent(cookie.slice(cookie.indexOf("=") + 1, cookie.indexOf(";")))?.policyVersion).toBe("2")
+})
