@@ -98,7 +98,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
-    "@types/react": "^19.3.3",
+    "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@vitest/coverage-v8": "^5.1.2",
     "esbuild": "^0.28.2",
@@ -108,9 +108,9 @@
     "happy-dom": "^21.0.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "typescript": "~6.0.3",
-    "typescript-eslint": "^8.75.0",
-    "vite": "^8.4.2",
+    "typescript": "~7.1.2",
+    "typescript-eslint": "^8.76.0",
+    "vite": "^8.4.4",
     "vitest": "^5.1.2"
   },
   "unpkg": "./dist/geo-consent.global.js",
