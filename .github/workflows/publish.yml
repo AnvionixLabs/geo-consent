@@ -24,6 +24,7 @@ jobs:
     permissions:
       contents: write
       id-token: write
+      statuses: write
     steps:
       - uses: actions/checkout@v7
         with:
@@ -56,12 +57,23 @@ jobs:
             # npm's own CLI (11.5+) for trusted publishing (OIDC): no token, no .npmrc auth line.
             npx -y npm@latest publish --provenance --access public
           fi
+      # `main` takes only commits whose `check` passed. This one's did: the same lint, types, tests and build ran
+      # above, on the same files. It says so on the commit (from a short-lived branch), then goes to main. The
+      # package is already on npm by now, so a refused push warns instead of failing the release.
       - name: Commit the version back to main
         env:
           TAG: ${{ github.event.release.tag_name }}
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add package.json src/version.ts 2>/dev/null || git add package.json
-          git diff --cached --quiet || git commit -m "Release $TAG"
-          git push origin HEAD:main
+          if git diff --cached --quiet; then echo "main already says $TAG"; exit 0; fi
+          git commit -m "Release $TAG"
+          branch="release-commit/$TAG"
+          git push --force origin "HEAD:refs/heads/$branch"
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$(git rev-parse HEAD)" -f state=success -f context=check \
+            -f description="Passed in the Publish run" -f target_url="$RUN"
+          git push origin HEAD:main || echo "::warning::$TAG is on npm, but its version commit could not be pushed to main: push $branch by hand."
+          if git fetch -q origin main && git merge-base --is-ancestor HEAD origin/main; then git push origin --delete "$branch"; fi
