@@ -189,7 +189,7 @@ test("the server keeps the policy version the page stored", async () => {
   expect(parseConsent(cookie.slice(cookie.indexOf("=") + 1, cookie.indexOf(";")))?.policyVersion).toBe("2")
 })
 
-// G2: a record of each consent decision, for the app's own log.
+// A record of each consent decision, for the app's own log.
 test("record: one entry per accepted post, with the choice, policy version and times; no personal data", async () => {
   const entries: unknown[] = []
   const value = consentValue({ choice: { analytics: true, ads: false }, gpc: true, ts: 1234, policyVersion: "2" })

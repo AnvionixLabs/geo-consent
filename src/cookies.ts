@@ -72,7 +72,8 @@ const TRACKING_COOKIES: readonly string[] = ["_gid", "_clck", "_clsk", "_fbp", "
 
 /**
  * Tracking cookies present in `document.cookie`: Google Analytics, Google Ads, Microsoft Clarity,
- * Meta, Microsoft Advertising, LinkedIn and Reddit (`isTrackingCookie`), plus the app's own (`extra`: its attribution cookie, anything else consent covers).
+ * Meta, Microsoft Advertising, LinkedIn, Reddit and TikTok (`isTrackingCookie`), plus the app's own
+ * (`extra`: its attribution cookie, anything else consent covers).
  */
 export function trackingCookieNames(cookies: string, extra: readonly string[] = []): string[] {
   const names = cookies

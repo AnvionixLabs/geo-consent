@@ -44,8 +44,8 @@ export type InitOptions = ConsentPolicy &
     consentEndpoint?: string
     /** The consent policy's version: a choice stored under another one asks again. */
     policyVersion?: string
-    /** The data layer event after a choice (default `"consent_update"`); `false` for none. */
-    consentEvent?: string | false
+    /** The name of a data layer event to push when a category is newly granted (`"consent_update"`); omitted = none. */
+    consentEvent?: string
     onConsent?: (choice: ConsentChoice) => void
     onWithdraw?: (previous: ConsentChoice, next: ConsentChoice) => void
   }

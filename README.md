@@ -79,16 +79,21 @@ banner asks:
   is then denied everywhere when your reading needs consent or is missing, and the controller grants by an update once
   it knows the visitor is outside the consent regions. Without it the defaults follow Google's reading alone.
 
-### Re-firing tags after a choice
+### Firing held-back tags after a choice
 
-When a category is newly granted on a page where GTM is already running (a saved choice, or region defaults applied
-once the banner or the location cookie asked first), the controller pushes
-`{ event: "consent_update", consent: { analytics, ads, … }, granted: ["ads"] }`. Add a GTM Custom Event trigger on
-`consent_update` to the tags that need consent, with a condition on `granted` containing the tag's category (a Data
-Layer Variable): a visitor who accepts is counted on that page, and a tag that already ran is not run twice. Nothing
-is pushed when nothing new is granted (a reject, a save with no change), before GTM's `gtm.js` event, or on a
-withdrawal (the page reloads). Rename it with `consentEvent` (controller and `init`), or turn it off with
-`consentEvent: false`.
+Google's own tags follow the consent update by themselves. A tag held back by GTM's "additional consent" (a Meta or
+LinkedIn tag on a page-view trigger, say) does not: its trigger has passed, so it would first run on the next page.
+Set `consentEvent: "consent_update"` (controller or `init`) and, when a category is newly granted on a page where GTM
+is already running, the controller pushes:
+
+```js
+{ event: "consent_update", consent: { analytics: true, ads: true }, granted: "analytics,ads" }
+```
+
+In GTM, add a Custom Event trigger on that name to those tags (not to Google's), with a condition: a Data Layer
+Variable `granted` contains the tag's category. A tag that already ran is then not run twice. Nothing is pushed when
+nothing new is granted (a reject, a save with no change), before GTM's `gtm.js` event, or on a withdrawal (the page
+reloads).
 
 ### Asking again when the policy changes
 
@@ -98,6 +103,9 @@ categories or the regions, change the version: a choice stored under another ver
 so the banner asks again where consent comes first. Elsewhere the older choice still applies (a visitor who refused is
 not switched back on by the region's defaults). Its grants still count as given, so rejecting now clears the tracking
 cookies. Without `policyVersion`, every stored choice stays valid.
+
+Every surface that shares the cookie (the site and the dashboard) must use the same version, or each asks again after
+the other; and `consentResponse` must run this version of the package or later, since an older one drops `pv`.
 
 ### Where the location comes from
 
@@ -564,8 +572,9 @@ consentResponse(request, {
 ```
 
 The entry holds no personal data (no IP address, no user agent, no identifier); add only what your counsel asks for.
-Together with `policyVersion` and a dated copy of each banner version, it shows what each visitor was asked and
-what they chose.
+Together with `policyVersion` and a dated copy of each banner version, it shows which choices were made, when, and what
+the banner said. It can't be tied to one visitor. The post comes from the browser, so treat the log as a record, not as
+authenticated data (`chosenAt` is the visitor's clock, `receivedAt` yours), and rate-limit the route as any public one.
 
 ## Geo (Workers and servers)
 
@@ -600,11 +609,11 @@ store calls it once and the answer sets the cookie for the rest of the visit.
 ```ts
 // Vercel: proxy.ts (middleware.ts before Next 16)
 import { NextResponse, type NextRequest } from "next/server"
-import { cookieValue, geoSetCookie, geoValue, toGeo } from "@anvionixlabs/geo-consent/geo"
+import { cookieValue, geoSetCookie, geoValue, requestGeo } from "@anvionixlabs/geo-consent/geo"
 
 export default function proxy(request: NextRequest) {
   const response = NextResponse.next()
-  const geo = toGeo(request.headers.get("x-vercel-ip-country"), request.headers.get("x-vercel-ip-country-region"))
+  const geo = requestGeo(request, "vercel")
   if (geo && cookieValue(request.headers.get("cookie"), "xy_geo") !== geoValue(geo)) {
     response.headers.append("Set-Cookie", geoSetCookie("xy_geo", geo))
   }

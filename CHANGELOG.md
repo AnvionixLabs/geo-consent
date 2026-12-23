@@ -14,8 +14,8 @@ drafted by Release Drafter from the merged pull requests.
   cookie (denied when it needs consent or is missing), not only Google's reading.
 - **`policyVersion`** (controller, script build): stored with each choice (`"pv"`); a choice under another version
   asks again where consent comes first. Its grants still count for a withdrawal.
-- **`consent_update` data layer event** when a category is newly granted after GTM started, with `granted`; rename
-  or turn off with `consentEvent`.
+- **`consentEvent`** (controller, script build): the name of a data layer event to push when a category is newly
+  granted after GTM started, with `granted`, so GTM can fire tags that were held back. Off by default.
 - **German** (`de`) messages. `ConsentLocale` gains `"de"`, and `de-*` visitors now get German, not English.
 - **Withdrawal clears more cookies:** Meta, Microsoft Advertising, LinkedIn, Reddit and TikTok first-party cookies.
 - **`requestGeo(request, from)`**, and `from` on `withGeo` / `geoResponse`: `"vercel"` and `"cloudfront"`.

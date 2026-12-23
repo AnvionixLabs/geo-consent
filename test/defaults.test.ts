@@ -93,7 +93,7 @@ describe("with geoCookie: the app's reading of the location decides too", () => 
   })
 })
 
-// G1: the same defaults sent at runtime (static pages, the defaults script build), never different from the inline script.
+// The same defaults sent at runtime (static pages, the defaults script build), never different from the inline script.
 
 const sent = () => [...dataLayer()].map((entry) => Array.from(entry as ArrayLike<unknown>)).map(([, , settings]) => settings as Default)
 

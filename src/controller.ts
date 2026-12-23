@@ -59,19 +59,20 @@ export type ConsentConfig = ConsentPolicy & {
   /**
    * The version of the app's consent policy (`2026-12`, `3`): the banner's text, its categories, the
    * regions. Stored with each choice; when it changes, a choice stored under another version (or none)
-   * counts as no choice, so the banner asks again where consent comes first. Its grants still count as
-   * given: rejecting now withdraws them (cookies cleared). Omit = every stored choice stays valid.
+   * counts as no choice where consent comes first, so the banner asks again; elsewhere it still applies.
+   * Its grants still count as given: rejecting now withdraws them (cookies cleared). Every surface that
+   * shares the cookie must use the same version. Omit = every stored choice stays valid.
    */
   policyVersion?: string
   /**
-   * The data layer event pushed when a category is newly granted once Google Tag Manager is running (a
-   * saved choice, or region defaults applied after the banner or the location cookie asked first):
-   * `{ event: "consent_update", consent: { analytics, ads, … }, granted: ["ads"] }`. A GTM Custom Event
-   * trigger on it re-fires tags that were held back for consent, on the page where the visitor chose;
-   * condition each trigger on `granted` containing the tag's category so a tag that already ran doesn't
-   * run twice. Default `"consent_update"`; `false` pushes nothing.
+   * The name of a data layer event (`"consent_update"`) to push when a category is newly granted once Google
+   * Tag Manager is running (a saved choice, or region defaults applied after the banner or the location
+   * cookie asked first): `{ event, consent: { analytics, ads, … }, granted: "analytics,ads" }`. A GTM Custom
+   * Event trigger on it fires tags that "additional consent" held back, on the page where the visitor chose;
+   * condition each trigger on `granted` containing the tag's category so a tag that already ran doesn't run
+   * twice. Google's own tags follow the consent update by themselves and don't need it. Omit = no event.
    */
-  consentEvent?: string | false
+  consentEvent?: string
 }
 
 /** When Google Tag Manager loads: on every page (`"always"`) or once consent allows tags. */
@@ -199,10 +200,11 @@ export function createConsentController(config: ConsentConfig, environment?: () 
     if (stored.current || (where !== undefined && !consentRequired(where, policy))) return { choice: stored.choice, gpc: stored.gpc }
     return null
   }
+  /** The choice in force now; a location not found out yet counts as unknown. */
+  const currentChoice = () => choiceInForce(storedChoice(), geo ?? null, gpc(), policy)
   /** What the visitor allowed before this save or clear: the stored grants of any version, plus the choice in force. */
-  const allowedBefore = (): ConsentChoice | null => {
+  const allowedBefore = (inForce: ConsentChoice | null): ConsentChoice | null => {
     const stored = anyStored()?.choice ?? null
-    const inForce = geo === undefined ? null : choiceInForce(storedChoice(), geo, gpc(), policy)
     if (!stored || !inForce) return stored ?? inForce
     const union: ConsentChoice = { ...stored }
     for (const id of Object.keys(inForce)) union[id] = Boolean(stored[id] || inForce[id])
@@ -214,14 +216,14 @@ export function createConsentController(config: ConsentConfig, environment?: () 
     return value === null || value === undefined ? undefined : parseGeoValue(value)
   }
   const emit = (choice: ConsentChoice) => choiceListeners.forEach((listener) => listener(choice))
-  const consentEvent = config.consentEvent ?? "consent_update"
   // Only once GTM has started (its `gtm.js` event is queued): earlier, GTM's first event already sees the
   // update, and an event queued before `gtm.js` would fire the same tags twice on one page. Only when something
-  // is newly granted (`granted` lists it): tags held back for it can now run; nothing else re-fires.
+  // is newly granted (`granted` lists it): tags held back for it can now run; nothing else re-fires. `granted` is
+  // text, not an array: GTM merges arrays by index, so a shorter list would keep an earlier event's entries.
   const announce = (choice: ConsentChoice, before: ConsentChoice | null) => {
-    if (!consentEvent || !dataLayer().some((entry) => (entry as Record<string, unknown> | null)?.event === "gtm.js")) return
+    if (!config.consentEvent || !dataLayer().some((entry) => (entry as Record<string, unknown> | null)?.event === "gtm.js")) return
     const granted = Object.keys(choice).filter((id) => choice[id] && !before?.[id])
-    if (granted.length) dataLayer().push({ event: consentEvent, consent: { ...choice }, granted })
+    if (granted.length) dataLayer().push({ event: config.consentEvent, consent: { ...choice }, granted: granted.join(",") })
   }
   const loadTags = (choice: ConsentChoice | null) => {
     const current = env()
@@ -292,8 +294,8 @@ export function createConsentController(config: ConsentConfig, environment?: () 
     // Outside the consent regions the defaults were already on: turning them off is a withdrawal too.
     // A stored grant counts as given even while GPC overrides it: earlier pages ran with it, so its cookies must go.
     // An older policy version's grants count too: tags ran with them.
-    const previous = allowedBefore()
-    const inForce = geo === undefined ? null : choiceInForce(storedChoice(), geo, gpc(), policy)
+    const inForce = currentChoice()
+    const previous = allowedBefore(inForce)
     const value = consentValue({ choice, gpc: gpc(), ts: Date.now(), policyVersion: config.policyVersion })
     doc.cookie = cookieAssignment(config.cookies.consent, value, {
       hostname: loc.hostname,
@@ -319,8 +321,8 @@ export function createConsentController(config: ConsentConfig, environment?: () 
     const current = env()
     if (!current) return
     const { document: doc, location: loc } = current
-    const previous = allowedBefore()
-    const inForce = geo === undefined ? null : choiceInForce(storedChoice(), geo, gpc(), policy)
+    const inForce = currentChoice()
+    const previous = allowedBefore(inForce)
     for (const expired of expireCookie(config.cookies.consent, loc.hostname, config.domain)) doc.cookie = expired
     sync(null)
     reopened = false
