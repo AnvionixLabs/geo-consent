@@ -570,10 +570,20 @@ A VPN or a privacy relay changes the country the host sees; test with a known on
 
 ```sh
 pnpm install
-pnpm lint && pnpm typecheck && pnpm test && pnpm build
+pnpm lint && pnpm typecheck && pnpm test:coverage && pnpm build
+pnpm check:tests origin/main   # what CI asks of a pull request
 ```
 
-CI (`.github/workflows/ci.yml`) runs the same on every pull request and push to `main`. Dependabot opens one grouped pull
+CI (`.github/workflows/ci.yml`) runs the same on every pull request and push to `main`. A pull request must bring its
+tests:
+
+- new or changed code in `src/` comes with a change in `test/`;
+- the tests run at least 90% of the new or changed lines;
+- the package's coverage stays above the floor in `vitest.config.ts`.
+
+The result is in the run's summary, with the browsable report as the `coverage` download (locally:
+`coverage/index.html`). For a change that can't have a test, a maintainer adds the `no-tests-needed` label; it excuses
+the first rule only. Dependabot opens one grouped pull
 request a week for the package's own dependencies and the workflow actions.
 
 ## Maintenance

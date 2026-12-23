@@ -2,6 +2,8 @@ name: CI
 
 on:
   pull_request:
+    # Labels too: `no-tests-needed` changes the result of the last step.
+    types: [opened, reopened, synchronize, labeled, unlabeled]
   push:
     branches: [main]
 
@@ -17,6 +19,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          # The whole history: the change is compared with its base.
+          fetch-depth: 0
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
@@ -25,5 +30,20 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
       - run: pnpm typecheck
-      - run: pnpm test
+      - run: pnpm test:coverage
       - run: pnpm build
+      - name: Coverage report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage
+          path: coverage
+          retention-days: 14
+          if-no-files-found: ignore
+      # New code comes with tests (scripts/check-pr-tests.mjs); the result is in this run's summary.
+      - name: The change comes with tests
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+        run: pnpm check:tests "$BASE_SHA"
