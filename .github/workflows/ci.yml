@@ -47,3 +47,43 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
         run: pnpm check:tests "$BASE_SHA"
+
+  # The Google Tag Manager template (AnvionixLabs/geo-consent-gtm-template) mirrors this package. Its own comparison,
+  # run against this build, names what the template doesn't follow yet. A warning, never a failure: the package may
+  # go first, and the template follows once the package is on npm.
+  gtm-template:
+    if: github.event.action != 'labeled' && github.event.action != 'unlabeled'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: AnvionixLabs/geo-consent-gtm-template
+          ref: main
+          path: gtm-template
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - name: The template follows the package (warns only)
+        run: |
+          if [ ! -f gtm-template/scripts/compare.mjs ]; then
+            echo "::warning title=GTM template not compared::Its main has no scripts/compare.mjs"
+            exit 0
+          fi
+          if node gtm-template/scripts/compare.mjs . > compare.txt 2>&1; then
+            result="The GTM template follows this build."
+          else
+            result="The GTM template doesn't follow this build. Not blocking: change the template once this is on npm."
+            # Each difference as a warning; a crash has none, so say its last lines.
+            { grep '^DIFFERS ' compare.txt || tail -n 5 compare.txt; } | sed 's/%/%25/g; s/^DIFFERS //; s/^/::warning title=GTM template differs::/'
+          fi
+          cat compare.txt
+          { echo "## GTM template"; echo; echo "$result"; echo; echo '```'; cut -c1-600 compare.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
