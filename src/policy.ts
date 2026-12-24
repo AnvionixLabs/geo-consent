@@ -3,7 +3,9 @@
  *
  * Consent by region: where the law asks for consent before analytics or advertising
  * (`CONSENT_REQUIRED_REGIONS`: the EEA, the UK, Switzerland and Quebec), both are denied until the
- * visitor chooses, and no Google script loads before a choice grants one (Consent Mode "basic").
+ * visitor chooses. By default GTM still loads on every page and Google tags wait on their consent checks
+ * (Consent Mode "advanced", cookieless pings); with `tagManager: "after-consent"` no Google script loads
+ * before a choice grants one (Consent Mode "basic").
  * Elsewhere they are on by default and "Cookie preferences" turns them off. A visitor whose region
  * is unknown is treated as needing consent (`requireConsentWhenUnknown`, default true). A stored
  * choice always wins. The browser's Global Privacy Control signal turns advertising off by default

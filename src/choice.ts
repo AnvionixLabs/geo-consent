@@ -114,12 +114,14 @@ export type ConsentDefault = ConsentSignals & {
  * granted, then everything the categories own denied in the consent regions (Google applies
  * `region` by its own reading of the visitor's location). With Global Privacy Control,
  * advertising (the `gpc` categories) is denied everywhere. Functionality and security storage
- * stay granted unless a category owns them.
+ * stay granted unless a category owns them. With `consentFirst` (the app's own reading of the
+ * location needs consent, or doesn't know it) the first call is denied too.
  */
-export function consentDefaults(globalPrivacyControl: boolean, policy?: PolicyInput): [ConsentDefault, ConsentDefault & { region: string[] }] {
+export function consentDefaults(globalPrivacyControl: boolean, policy?: PolicyInput, consentFirst = false): [ConsentDefault, ConsentDefault & { region: string[] }] {
   const { regions, categories } = resolvePolicy(policy)
   const free = { functionality_storage: "granted", security_storage: "granted" } as const
-  const everywhere = signalsFor((id) => !(globalPrivacyControl && categories.find((category) => category.id === id)?.gpc), policy)
+  // `consentFirst`: the app's own reading of the location (`consentDefaultsScript`'s `geoCookie`) says consent comes first, so nothing is granted anywhere.
+  const everywhere = signalsFor((id) => !consentFirst && !(globalPrivacyControl && categories.find((category) => category.id === id)?.gpc), policy)
   const denied = signalsFor(() => false, policy)
   return [
     { ...free, ...everywhere, wait_for_update: 500 } as ConsentDefault,

@@ -93,3 +93,36 @@ test("the JSON route answers {} when the location is unknown", async () => {
   expect(await response.json()).toEqual({})
   expect(response.headers.get("Set-Cookie")).toBeNull()
 })
+
+// Vercel and CloudFront: the host is named, never guessed from headers a visitor could send.
+const headers = (entries: Record<string, string>) => new Request("https://example.com/", { headers: entries })
+
+test("reads Vercel's headers when told the host is Vercel", () => {
+  expect(requestGeo(headers({ "x-vercel-ip-country": "DE", "x-vercel-ip-country-region": "BE" }), "vercel")).toEqual({ country: "DE", region: "BE" })
+  expect(requestGeo(headers({ "x-vercel-ip-country": "ca", "x-vercel-ip-country-region": "qc" }), "vercel")).toEqual({ country: "CA", region: "QC" })
+  expect(requestGeo(headers({ "x-vercel-ip-country": "IN" }), "vercel")).toEqual({ country: "IN" })
+  expect(requestGeo(headers({}), "vercel")).toBeNull()
+})
+
+test("reads CloudFront's headers when told the host is CloudFront", () => {
+  expect(requestGeo(headers({ "CloudFront-Viewer-Country": "GB", "CloudFront-Viewer-Country-Region": "ENG" }), "cloudfront")).toEqual({ country: "GB", region: "ENG" })
+  expect(requestGeo(headers({ "CloudFront-Viewer-Country": "XX" }), "cloudfront")).toBeNull()
+})
+
+test("each host reads only its own headers", () => {
+  const vercel = headers({ "x-vercel-ip-country": "US" })
+  expect(requestGeo(vercel)).toBeNull()
+  expect(requestGeo(vercel, "cloudfront")).toBeNull()
+  expect(requestGeo(headers({ "CF-IPCountry": "DE" }), "vercel")).toBeNull()
+})
+
+test("withGeo and geoResponse take the host", async () => {
+  const request = headers({ "x-vercel-ip-country": "CA", "x-vercel-ip-country-region": "QC" })
+  expect(withGeo(request, new Response("page"), { cookie: "xy_geo", from: "vercel" }).headers.get("Set-Cookie")).toContain("xy_geo=CA-QC")
+  expect(withGeo(request, new Response("page"), { cookie: "xy_geo" }).headers.get("Set-Cookie")).toBeNull()
+  expect(await geoResponse(request, { cookie: "xy_geo", from: "vercel" }).json()).toEqual({ country: "CA", region: "QC" })
+})
+
+test("an unknown host (from plain JavaScript) reads nothing", () => {
+  expect(requestGeo(headers({ "CF-IPCountry": "DE" }), "bogus" as "vercel")).toBeNull()
+})

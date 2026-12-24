@@ -42,6 +42,10 @@ export type InitOptions = ConsentPolicy &
     extraTrackingCookies?: readonly string[]
     /** A same-origin path answered by `consentResponse`, so the server sets the cookie too (Safari keeps it past 7 days). */
     consentEndpoint?: string
+    /** The consent policy's version: a choice stored under another one asks again. */
+    policyVersion?: string
+    /** The name of a data layer event to push when a category is newly granted (`"consent_update"`); omitted = none. */
+    consentEvent?: string
     onConsent?: (choice: ConsentChoice) => void
     onWithdraw?: (previous: ConsentChoice, next: ConsentChoice) => void
   }
@@ -67,6 +71,8 @@ export function init(options: InitOptions): ConsentInstance {
     categories: options.categories,
     extraTrackingCookies: options.extraTrackingCookies,
     consentEndpoint: options.consentEndpoint,
+    policyVersion: options.policyVersion,
+    consentEvent: options.consentEvent,
   })
   const offs: (() => void)[] = []
   if (options.onConsent) offs.push(controller.onConsent(options.onConsent))

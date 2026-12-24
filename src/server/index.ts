@@ -8,8 +8,18 @@
  * Only same-origin posts are answered, and the value must parse as a consent cookie: it is rebuilt from
  * the parsed choice, so nothing the request sent reaches the header as is, and no other cookie is set.
  */
+import type { ConsentChoice } from "../choice.js"
 import { cookieDomain, expireCookie } from "../cookies.js"
-import { CONSENT_MAX_AGE, consentValue, parseConsent } from "../storage.js"
+import { CONSENT_MAX_AGE, consentValue, parseConsent, type Consent } from "../storage.js"
+
+/**
+ * One consent decision, for the app's own record (proof of consent): what was chosen, under which policy
+ * version, when. No personal data: no IP address, no user agent, no identifier. Add what your law and
+ * counsel ask for (a country from `requestGeo(request, …)`) in the hook.
+ */
+export type ConsentRecord =
+  | { action: "set"; choice: ConsentChoice; gpc: boolean; policyVersion?: string; chosenAt: number; receivedAt: number }
+  | { action: "clear"; receivedAt: number }
 
 export type ConsentResponseOptions = {
   /** The consent cookie's name (`cookieNames(prefix).consent`). */
@@ -18,6 +28,12 @@ export type ConsentResponseOptions = {
   domain?: string
   /** Lifetime in seconds (default 365 days, as the page writes it). */
   maxAge?: number
+  /**
+   * Called once for every accepted post (`consentResponse` only), before it answers: store the record where
+   * you keep logs. Awaited, so a serverless function doesn't stop before it finishes; a hook that throws or
+   * rejects never changes the answer or the cookie.
+   */
+  record?: (entry: ConsentRecord, request: Request) => void | Promise<void>
 }
 
 /** The largest body accepted; a consent cookie is well under 300 bytes. */
@@ -26,7 +42,7 @@ export const CONSENT_BODY_LIMIT = 1024
 const TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/
 const DOMAIN = /^[a-z0-9.-]*$/i
 
-type Outcome = { status: 204; setCookie: string[] } | { status: 400 | 403 | 405 }
+type Outcome = { status: 204; setCookie: string[]; consent?: Consent | null } | { status: 400 | 403 | 405 }
 
 /** What `consentResponse` decides, without the `Response`: for servers that answer in their own way. */
 export function consentOutcome(
@@ -48,7 +64,7 @@ export function consentOutcome(
     return { status: 400 }
   }
   const hostname = url.hostname
-  if (value === null) return { status: 204, setCookie: expireCookie(cookie, hostname, domain) }
+  if (value === null) return { status: 204, setCookie: expireCookie(cookie, hostname, domain), consent: null }
   const consent = typeof value === "string" ? parseConsent(value) : null
   if (!consent) return { status: 400 }
   const shared = cookieDomain(hostname, domain)
@@ -60,7 +76,7 @@ export function consentOutcome(
     "SameSite=Lax",
     ...(url.protocol === "https:" ? ["Secure"] : []),
   ].join("; ")
-  return { status: 204, setCookie: [setCookie] }
+  return { status: 204, setCookie: [setCookie], consent }
 }
 
 /**
@@ -77,8 +93,22 @@ export async function consentResponse(request: Request, options: ConsentResponse
   const outcome: Outcome = post && body === null ? { status: 400 } : consentOutcome(request, body ?? "", options)
   const headers = new Headers({ "Cache-Control": "private, no-store" })
   if (outcome.status === 405) headers.set("Allow", "POST")
+  if (outcome.status === 204 && options.record) await keepRecord(outcome.consent ?? null, request, options.record)
   if (outcome.status === 204) for (const value of outcome.setCookie) headers.append("Set-Cookie", value)
   return new Response(null, { status: outcome.status, headers })
+}
+
+// The app's hook, never in the way of the answer.
+async function keepRecord(consent: Consent | null, request: Request, record: NonNullable<ConsentResponseOptions["record"]>) {
+  const receivedAt = Date.now()
+  const entry: ConsentRecord = consent
+    ? { action: "set", choice: { ...consent.choice }, gpc: consent.gpc, ...(consent.policyVersion ? { policyVersion: consent.policyVersion } : {}), chosenAt: consent.ts, receivedAt }
+    : { action: "clear", receivedAt }
+  try {
+    await record(entry, request)
+  } catch {
+    // The visitor's choice stands; logging is the app's concern.
+  }
 }
 
 // Sec-Fetch-Site when the browser sends it (all current ones do), else the Origin header.
