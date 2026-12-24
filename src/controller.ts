@@ -69,7 +69,7 @@ export type ConsentConfig = ConsentPolicy & {
    * Tag Manager is running (a saved choice, or region defaults applied after the banner or the location
    * cookie asked first): `{ event, consent: { analytics, ads, … }, granted: "analytics,ads" }`. A GTM Custom
    * Event trigger on it fires tags that "additional consent" held back, on the page where the visitor chose;
-   * condition each trigger on `granted` containing the tag's category so a tag that already ran doesn't run
+   * condition each trigger on `granted` listing the tag's category (`(^|,)ads(,|$)`) so a tag that already ran doesn't run
    * twice. Google's own tags follow the consent update by themselves and don't need it. Omit = no event.
    */
   consentEvent?: string
@@ -234,7 +234,8 @@ export function createConsentController(config: ConsentConfig, environment?: () 
 
   // "always": the container loads at once, after a stored choice's update, so GTM's first event already sees it.
   // Without one, when the location cookie is already there and says the banner will ask, the denied update goes
-  // first too: GTM's first event must not see Google's own reading of the location as granted.
+  // first too: GTM's first event must not see Google's own reading of the location as granted. The same while the
+  // location is unknown and a choice under an older policy version is stored: it may be a refusal.
   function start() {
     if (started || tagManager !== "always" || !env()) return
     started = true
@@ -243,7 +244,7 @@ export function createConsentController(config: ConsentConfig, environment?: () 
     if (stored) {
       gtag("consent", "update", consentSignals(storedInForce(stored, gpc(), policy), policy))
       storedSent = true
-    } else if (early !== undefined && !choiceInForce(null, early, gpc(), policy)) {
+    } else if (early === undefined ? anyStored() !== null : !choiceInForce(null, early, gpc(), policy)) {
       gtag("consent", "update", consentSignals(rejectAll(policy), policy))
       deniedSent = true
     }
@@ -310,6 +311,8 @@ export function createConsentController(config: ConsentConfig, environment?: () 
       withdraw(current, previous, choice)
       return
     }
+    // In force from here on: a later `setGeo` must not say it, announce it or emit it a second time.
+    applied = true
     announce(choice, inForce)
     emit(choice)
     loadTags(choice)

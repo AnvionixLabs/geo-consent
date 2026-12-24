@@ -91,7 +91,8 @@ is already running, the controller pushes:
 ```
 
 In GTM, add a Custom Event trigger on that name to those tags (not to Google's), with a condition: a Data Layer
-Variable `granted` contains the tag's category. A tag that already ran is then not run twice. Nothing is pushed when
+Variable `granted` matches the regular expression `(^|,)ads(,|$)` (with the tag's category; a plain "contains" would
+also match `ads` inside a category named `leads`). A tag that already ran is then not run twice. Nothing is pushed when
 nothing new is granted (a reject, a save with no change), before GTM's `gtm.js` event, or on a withdrawal (the page
 reloads).
 
@@ -171,7 +172,7 @@ Cookie names come from the app: `cookieNames("xy")` gives `xy_consent` (the choi
 `xy_geo` (the location). An app that already has users keeps its names: `cookieNames("xy", { consent: "old_consent" })`.
 
 Withdrawing a granted category (including turning off a region default) clears Google Analytics, Google Ads,
-Microsoft Clarity, Meta Pixel, Microsoft Advertising (UET), LinkedIn Insight and Reddit Pixel cookies set on your
+Microsoft Clarity, Meta Pixel, Microsoft Advertising (UET), LinkedIn Insight, Reddit Pixel and TikTok Pixel cookies set on your
 domain, the attribution cookie and `extraTrackingCookies`, on the host and on `.<domain>`, calls
 your `onWithdraw` hook, and reloads the page so no tag keeps running with the old choice.
 

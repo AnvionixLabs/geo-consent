@@ -253,6 +253,26 @@ test("policyVersion: outside the regions an older refusal still applies (never s
   expect(updates().at(-1)).toMatchObject({ analytics_storage: "denied", ad_storage: "denied" })
 })
 
+test("policyVersion: an older refusal is denied before gtm.js while the location is unknown, then applied once it is", () => {
+  const browser = fakeBrowser()
+  browser.jar.set("xy_consent", encodeURIComponent(JSON.stringify({ v: 1, analytics: true, ads: false, gpc: false, pv: "1", ts: 1 })))
+  const controller = createConsentController(versioned, () => browser.env)
+  const entries = () => [...dataLayer()].map((entry) => entry as Record<string | number, unknown>)
+  const gtm = entries().findIndex((entry) => entry.event === "gtm.js")
+  const denied = entries().findIndex((entry) => entry[0] === "consent" && entry[1] === "update")
+  expect(denied).toBeGreaterThanOrEqual(0)
+  expect(denied).toBeLessThan(gtm)
+  expect(entries()[denied]).toMatchObject({ 2: { analytics_storage: "denied", ad_storage: "denied" } })
+  controller.setGeo({ country: "IN" })
+  expect(entries().pop()).toMatchObject({ 0: "consent", 1: "update", 2: { analytics_storage: "granted", ad_storage: "denied" } })
+})
+
+test("policyVersion: with nothing stored and the location unknown, nothing is sent before gtm.js", () => {
+  const browser = fakeBrowser()
+  createConsentController(versioned, () => browser.env)
+  expect([...dataLayer()].some((entry) => (entry as Record<number, unknown>)[1] === "update")).toBe(false)
+})
+
 test("policyVersion: outside the regions, rejecting after an older grant withdraws it", () => {
   const browser = fakeBrowser()
   browser.jar.set("xy_consent", stored({ pv: "1" }))
@@ -330,6 +350,22 @@ test("after-consent: no consent_update before GTM; GTM's first event sees the ch
   controller.acceptAll()
   expect(events().map((event) => event.event)).toEqual(["gtm.js"])
   expect(browser.scripts).toHaveLength(1)
+})
+
+test.each([{ country: "DE" }, undefined])("consentEvent: one choice is announced, updated and emitted once, though the location is set again (%o)", (first) => {
+  const browser = fakeBrowser()
+  const controller = createConsentController(announced, () => browser.env)
+  const seen = vi.fn()
+  controller.onConsent(seen)
+  if (first) controller.setGeo(first)
+  controller.acceptAll()
+  const updates = () => [...dataLayer()].filter((entry) => (entry as Record<number, unknown>)[1] === "update").length
+  const before = updates()
+  controller.setGeo({ country: "DE" })
+  controller.setGeo({ country: "DE" })
+  expect([...dataLayer()].filter((entry) => (entry as Record<string, unknown>).event === "consent_update")).toHaveLength(1)
+  expect(updates()).toBe(before)
+  expect(seen).toHaveBeenCalledTimes(1)
 })
 
 test("consentEvent names the event; without it none is pushed", () => {
