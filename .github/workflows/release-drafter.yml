@@ -5,7 +5,9 @@ name: Release Drafter
 # category and bumps the right part of the version. On a merge into main: update the draft.
 # The draft is never published automatically.
 on:
-  pull_request:
+  # _target, so that a pull request from a fork can be labelled too (its own runs get a read-only
+  # token). Safe only because this workflow never checks out or runs the pull request's code: keep it so.
+  pull_request_target:
     types: [opened, reopened, synchronize, edited]
   push:
     branches: [main]
@@ -15,7 +17,7 @@ permissions:
 
 jobs:
   label:
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request_target'
     runs-on: ubuntu-latest
     permissions:
       contents: read
