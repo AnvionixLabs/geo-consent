@@ -1,6 +1,6 @@
 {
   "name": "@anvionixlabs/geo-consent",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "description": "Region-aware cookie consent and Google Consent Mode v2: consent regions, Global Privacy Control, the consent cookie, Google Tag Manager, a React banner (slots, headless or styled), a framework-free script, messages in seven languages and geo helpers for Cloudflare, Vercel and CloudFront.",
   "license": "MIT",
   "author": "Anvionix Labs",
