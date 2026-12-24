@@ -556,8 +556,8 @@ With a bundler but no React, `mountConsentBanner(controller, { messages, policyH
 Prefer to set the defaults inside GTM? The
 [Geo Consent GTM template](https://github.com/AnvionixLabs/geo-consent-gtm-template) sets the same region defaults
 (with your extra regions, GPC and the unknown-region option) on the Consent Initialization trigger and applies the
-stored choice from this package's cookie. It does not yet know `policyVersion` or `geoCookie`: with either, set the
-defaults with `ConsentDefaults` / `consentDefaultsScript` instead.
+stored choice from this package's cookie. With `policyVersion` or `geoCookie`, give the template the same policy version
+and location cookie name; an installed copy from before 24 December 2026 needs updating in GTM first (Templates).
 
 ### Keeping a record of consents
 
