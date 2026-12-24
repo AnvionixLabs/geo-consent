@@ -1,13 +1,13 @@
 name: Release Drafter
 
 # Keeps the draft release (.github/release-drafter.yml) of what merged since the last one.
-# On a PR: label it by its conventional-commit title (autolabeler), so it lands in the right
-# category and bumps the right part of the version. On a merge into main: update the draft.
+# Labels come from the conventional-commit title (.github/scripts/label-pr.sh), so each change lands in the right
+# category and bumps the right part of the version: on our own pull requests at once, and again on the merge into
+# main, which also covers pull requests from forks (their own runs get a read-only token, and GitHub blocks
+# `pull_request_target` on public repositories by default: leave it that way).
 # The draft is never published automatically.
 on:
-  # _target, so that a pull request from a fork can be labelled too (its own runs get a read-only
-  # token). Safe only because this workflow never checks out or runs the pull request's code: keep it so.
-  pull_request_target:
+  pull_request:
     types: [opened, reopened, synchronize, edited]
   push:
     branches: [main]
@@ -17,42 +17,37 @@ permissions:
 
 jobs:
   label:
-    if: github.event_name == 'pull_request_target'
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'
     runs-on: ubuntu-latest
     permissions:
       contents: read
       pull-requests: write
     steps:
-      # Labels from the conventional-commit title (the same rules as the autolabeler in
-      # .github/release-drafter.yml), with plain gh: release-drafter's own autolabeler left
-      # `feat:` PRs unlabelled, so the draft guessed a patch instead of a minor release.
+      - uses: actions/checkout@v7
+        with:
+          ref: main
       - name: Label from the title
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TITLE: ${{ github.event.pull_request.title }}
-          BODY: ${{ github.event.pull_request.body }}
-          PR: ${{ github.event.pull_request.number }}
+          GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-        run: |
-          labels=()
-          if printf '%s' "$TITLE" | grep -qiE '^[a-z]+(\(.+\))?!:' || printf '%s' "$BODY" | grep -q 'BREAKING CHANGE'; then labels+=(breaking); fi
-          if printf '%s' "$TITLE" | grep -qiE '^feat(\(.+\))?!?:'; then labels+=(enhancement)
-          elif printf '%s' "$TITLE" | grep -qiE '^fix(\(.+\))?!?:'; then labels+=(bug)
-          elif printf '%s' "$TITLE" | grep -qiE '^docs(\(.+\))?:'; then labels+=(documentation)
-          elif printf '%s' "$TITLE" | grep -qiE '^(chore|refactor|test|ci|build)(\(.+\))?:'; then labels+=(chore)
-          fi
-          for label in "${labels[@]}"; do
-            gh label create "$label" --repo "$REPO" 2>/dev/null || true
-            gh pr edit "$PR" --repo "$REPO" --add-label "$label"
-          done
+          PR: ${{ github.event.pull_request.number }}
+        run: bash .github/scripts/label-pr.sh "$PR"
 
   draft:
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
       contents: write
-      pull-requests: read
+      pull-requests: write
     steps:
+      - uses: actions/checkout@v7
+      - name: Label what was merged
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          for pr in $(gh api "repos/$REPO/commits/$SHA/pulls" --jq '.[].number'); do bash .github/scripts/label-pr.sh "$pr"; done
       - uses: release-drafter/release-drafter@v7
         with:
           disable-autolabeler: true
